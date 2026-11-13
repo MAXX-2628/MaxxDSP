@@ -1,4 +1,5 @@
 #include "ServiceDispatcher.hpp"
+#include "../config/ProfileManager.hpp"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <sstream>
@@ -169,6 +170,43 @@ IpcMessage ServiceDispatcher::handleCommand(const IpcMessage& request) {
             m_router->enableBassManagement(bassMgmt, crossHz);
             m_router->enableLimiter(limiter, threshold);
             return IpcMessage::makeResponse(true, "{\"status\": \"ok\"}");
+        }
+
+        case CommandType::SaveProfile: {
+            std::string name = "Default";
+            std::regex reg("\"name\"\\s*:\\s*\"([^\"]*)\"");
+            std::smatch match;
+            if (std::regex_search(request.payload, match, reg) && match.size() > 1) {
+                name = match[1].str();
+            }
+
+            config::ProfileConfig profile = config::ProfileManager::makePresetBassManaged2Point1();
+            profile.name = name;
+
+            auto filePath = config::ProfileManager::getProfilesDirectory() / (name + ".json");
+            bool saved = config::ProfileManager::saveToFile(filePath, profile);
+
+            return IpcMessage::makeResponse(saved, saved ? "{\"status\": \"saved\"}" : "{\"error\": \"Failed to save profile\"}");
+        }
+
+        case CommandType::LoadProfile: {
+            std::string name = "Default";
+            std::regex reg("\"name\"\\s*:\\s*\"([^\"]*)\"");
+            std::smatch match;
+            if (std::regex_search(request.payload, match, reg) && match.size() > 1) {
+                name = match[1].str();
+            }
+
+            auto filePath = config::ProfileManager::getProfilesDirectory() / (name + ".json");
+            config::ProfileConfig profile;
+            bool loaded = config::ProfileManager::loadFromFile(filePath, profile);
+
+            if (loaded) {
+                m_router->enableBassManagement(profile.bassManagementEnabled, profile.crossoverFrequency);
+                m_router->enableLimiter(profile.limiterEnabled, profile.limiterThresholdDb);
+                return IpcMessage::makeResponse(true, "{\"status\": \"loaded\", \"profile\": \"" + name + "\"}");
+            }
+            return IpcMessage::makeResponse(false, "{\"error\": \"Profile not found or invalid\"}");
         }
 
         default:

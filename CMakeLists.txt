@@ -31,8 +31,12 @@ set_project_warnings(maxxdsp_dsp)
 # -----------------------------------------------------------------------------
 # maxxdsp_config
 # -----------------------------------------------------------------------------
-add_library(maxxdsp_config INTERFACE)
-target_include_directories(maxxdsp_config INTERFACE
+add_library(maxxdsp_config STATIC
+    src/config/ProfileManager.cpp
+    src/config/ProfileManager.hpp
+    src/config/Profile.hpp
+)
+target_include_directories(maxxdsp_config PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 set_project_warnings(maxxdsp_config)
@@ -97,6 +101,7 @@ target_include_directories(maxxdsp_service PUBLIC
 target_link_libraries(maxxdsp_service PUBLIC
     maxxdsp_routing
     maxxdsp_device
+    maxxdsp_config
 )
 set_project_warnings(maxxdsp_service)
 
@@ -144,6 +149,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_WasapiClients.cpp
     tests/unit/Test_AudioRouterEngine.cpp
     tests/unit/Test_NamedPipeIpc.cpp
+    tests/unit/Test_ProfileManager.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
