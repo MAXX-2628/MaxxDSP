@@ -80,38 +80,58 @@ target_link_libraries(maxxdsp_routing PUBLIC
 set_project_warnings(maxxdsp_routing)
 
 # -----------------------------------------------------------------------------
-# maxxdsp_device_probe (Diagnostic Utility)
+# maxxdsp_service
+# -----------------------------------------------------------------------------
+add_library(maxxdsp_service STATIC
+    src/service/NamedPipeServer.cpp
+    src/service/NamedPipeServer.hpp
+    src/service/NamedPipeClient.cpp
+    src/service/NamedPipeClient.hpp
+    src/service/ServiceDispatcher.cpp
+    src/service/ServiceDispatcher.hpp
+    src/service/IpcProtocol.hpp
+)
+target_include_directories(maxxdsp_service PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(maxxdsp_service PUBLIC
+    maxxdsp_routing
+    maxxdsp_device
+)
+set_project_warnings(maxxdsp_service)
+
+# -----------------------------------------------------------------------------
+# Executables & CLI Tools
 # -----------------------------------------------------------------------------
 add_executable(maxxdsp_device_probe
     tools/device_probe/main.cpp
 )
-target_link_libraries(maxxdsp_device_probe PRIVATE
-    maxxdsp_device
-)
+target_link_libraries(maxxdsp_device_probe PRIVATE maxxdsp_device)
 set_project_warnings(maxxdsp_device_probe)
 
-# -----------------------------------------------------------------------------
-# maxxdsp_audio_player (Audio Playback Probe)
-# -----------------------------------------------------------------------------
 add_executable(maxxdsp_audio_player
     tools/audio_player/main.cpp
 )
-target_link_libraries(maxxdsp_audio_player PRIVATE
-    maxxdsp_device
-)
+target_link_libraries(maxxdsp_audio_player PRIVATE maxxdsp_device)
 set_project_warnings(maxxdsp_audio_player)
 
-# -----------------------------------------------------------------------------
-# maxxdsp_audio_router (Real-Time Audio Router CLI)
-# -----------------------------------------------------------------------------
 add_executable(maxxdsp_audio_router
     tools/audio_router/main.cpp
 )
-target_link_libraries(maxxdsp_audio_router PRIVATE
-    maxxdsp_routing
-    maxxdsp_device
-)
+target_link_libraries(maxxdsp_audio_router PRIVATE maxxdsp_routing maxxdsp_device)
 set_project_warnings(maxxdsp_audio_router)
+
+add_executable(maxxdsp_service_host
+    tools/service_host/main.cpp
+)
+target_link_libraries(maxxdsp_service_host PRIVATE maxxdsp_service)
+set_project_warnings(maxxdsp_service_host)
+
+add_executable(maxxdsp_cli
+    tools/service_cli/main.cpp
+)
+target_link_libraries(maxxdsp_cli PRIVATE maxxdsp_service)
+set_project_warnings(maxxdsp_cli)
 
 # -----------------------------------------------------------------------------
 # maxxdsp_tests
@@ -123,6 +143,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_DeviceEnumerator.cpp
     tests/unit/Test_WasapiClients.cpp
     tests/unit/Test_AudioRouterEngine.cpp
+    tests/unit/Test_NamedPipeIpc.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
@@ -134,6 +155,7 @@ target_link_libraries(maxxdsp_tests PRIVATE
     maxxdsp_routing
     maxxdsp_config
     maxxdsp_device
+    maxxdsp_service
 )
 
 set_project_warnings(maxxdsp_tests)
