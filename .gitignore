@@ -1,0 +1,48 @@
+# Build directories
+build/
+bin/
+out/
+.cache/
+
+# Visual Studio / MSVC artifacts
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+Debug/
+Release/
+x64/
+x86/
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.lib
+*.exp
+*.exe
+*.dll
+
+# Driver build artifacts
+*.sys
+*.cer
+*.inf
+*.cat
+*.log
+*.tlog
+
+# Local packages/temporary environment downloads
+Env/packages/*
+!Env/packages/.gitkeep
+Env/tools/*
+!Env/tools/.gitkeep
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Crash dumps and traces
+*.dmp
+*.etl
