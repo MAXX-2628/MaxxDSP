@@ -285,10 +285,10 @@ int main(int argc, char* argv[]) {
     };
     updateBassPunch();
 
-    // Limiters: 150ms release on woofer prevents low-frequency waveform ripple and buzz/rumble
+    // Limiters: 90ms release on satellites and 150ms on woofer prevents waveform ripple and limiter chatter
     dsp::PeakLimiter limiterAux1;
     dsp::PeakLimiter limiterAux2;
-    limiterAux1.configure(sampleRate, -0.1f, 0.0f, 25.0f);
+    limiterAux1.configure(sampleRate, -0.1f, 0.0f, 90.0f);
     limiterAux2.configure(sampleRate, -0.1f, 0.0f, 150.0f);
 
     // Live VU Detectors
@@ -302,6 +302,11 @@ int main(int argc, char* argv[]) {
     // Ring buffers (SPSC - Single Producer, Single Consumer)
     audio::SpscRingBuffer<float> ringAux1(65536);
     audio::SpscRingBuffer<float> ringAux2(65536);
+
+    // Pre-fill ring buffers with a 40ms safety cushion (3840 samples) to prevent buffer underrun chatter
+    std::vector<float> prefillCushion(3840, 0.0f);
+    ringAux1.write(prefillCushion.data(), prefillCushion.size());
+    ringAux2.write(prefillCushion.data(), prefillCushion.size());
 
     // Working audio block memory
     constexpr size_t MAX_BLOCK = 2048;
@@ -385,16 +390,21 @@ int main(int argc, char* argv[]) {
         // Dispatch based on Routing Mode
         if (mode == 0) {
             // Mode 1: 2.1 Mode (Satellites + Woofer BOTH PLAY SIMULTANEOUSLY on main speakers!)
+            // Dynamic headroom compensation prevents limiter chattering when bass is heavily boosted
+            const float totalHeadroom = 1.0f + 0.35f * std::max(0.0f, wooferGain - 1.0f);
+            const float invHeadroom = 1.0f / totalHeadroom;
             for (uint32_t s = 0; s < frames * 2; ++s) {
-                bufAux1Dispatch[s] = bufSatInterleaved[s] + bufWooferInterleaved[s];
+                float mixed = (bufSatInterleaved[s] + bufWooferInterleaved[s]) * invHeadroom;
+                // Soft saturation curve rounds off transients smoothly, eliminating harsh square-wave buzz
+                bufAux1Dispatch[s] = std::tanh(mixed * 0.95f) / 0.95f;
             }
             std::copy_n(bufWooferInterleaved.data(), frames * 2, bufAux2Dispatch.data());
         } else if (mode == 1) {
             // Mode 2: Split Stereo Single Jack (Left = Satellites, Right = Woofer Bass Only)
             for (uint32_t f = 0; f < frames; ++f) {
                 float satMono = 0.5f * (bufSatInterleaved[f * 2 + 0] + bufSatInterleaved[f * 2 + 1]);
-                bufAux1Dispatch[f * 2 + 0] = satMono;
-                bufAux1Dispatch[f * 2 + 1] = bufWooferInterleaved[f * 2 + 0];
+                bufAux1Dispatch[f * 2 + 0] = std::tanh(satMono * 0.95f) / 0.95f;
+                bufAux1Dispatch[f * 2 + 1] = std::tanh(bufWooferInterleaved[f * 2 + 0] * 0.95f) / 0.95f;
             }
             std::copy_n(bufWooferInterleaved.data(), frames * 2, bufAux2Dispatch.data());
         } else if (mode == 2) {
@@ -429,10 +439,11 @@ int main(int argc, char* argv[]) {
     std::vector<float> renderStagingAux1(MAX_BLOCK * 2, 0.0f);
     clientAux1.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
         const size_t needed = frameCount * chCount;
-        size_t read = ringAux1.read(renderStagingAux1.data(), needed);
-        if (read < needed) {
-            std::fill(renderStagingAux1.begin() + read, renderStagingAux1.begin() + needed, 0.0f);
+        if (ringAux1.availableToRead() < needed) {
+            std::fill_n(output, needed, 0.0f);
+            return;
         }
+        ringAux1.read(renderStagingAux1.data(), needed);
         for (size_t s = 0; s < needed; ++s) {
             output[s] = limiterAux1.processSample(renderStagingAux1[s]);
         }
@@ -442,10 +453,11 @@ int main(int argc, char* argv[]) {
     std::vector<float> renderStagingAux2(MAX_BLOCK * 2, 0.0f);
     clientAux2.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
         const size_t needed = frameCount * chCount;
-        size_t read = ringAux2.read(renderStagingAux2.data(), needed);
-        if (read < needed) {
-            std::fill(renderStagingAux2.begin() + read, renderStagingAux2.begin() + needed, 0.0f);
+        if (ringAux2.availableToRead() < needed) {
+            std::fill_n(output, needed, 0.0f);
+            return;
         }
+        ringAux2.read(renderStagingAux2.data(), needed);
         for (size_t s = 0; s < needed; ++s) {
             output[s] = limiterAux2.processSample(renderStagingAux2[s]);
         }
