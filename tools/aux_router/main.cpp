@@ -242,6 +242,8 @@ int main(int argc, char* argv[]) {
     std::atomic<bool> satelliteHpBypass{true}; // Default TRUE = Full Range Satellites (NO MISSING FREQUENCIES!)
     std::atomic<bool> crossoverActive{true};
     std::atomic<bool> lrFourthOrder{true}; // true = 24 dB/oct, false = 12 dB/oct
+    std::atomic<bool> antiRumbleActive{true}; // Subsonic Anti-Rumble High-Pass Filter (Eliminates mud & driver flapping)
+    std::atomic<float> antiRumbleFreq{30.0f};  // 30 Hz Butterworth 24 dB/oct HPF
     std::atomic<bool> aux1Muted{false};
     std::atomic<bool> aux2Muted{false};
     std::atomic<float> aux1GainDb{0.0f}; // Satellites gain
@@ -256,6 +258,17 @@ int main(int argc, char* argv[]) {
     // Filters & Limiters
     dsp::LinkwitzRileyCrossover crossoverL;
     dsp::LinkwitzRileyCrossover crossoverR;
+
+    // Subsonic Anti-Rumble Filter (24 dB/octave HPF cascade)
+    dsp::BiquadFilter subsonicFilter1;
+    dsp::BiquadFilter subsonicFilter2;
+    auto updateSubsonicFilter = [&]() {
+        float f = antiRumbleFreq.load(std::memory_order_relaxed);
+        auto coeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::Highpass, sampleRate, f, 0.70710678f);
+        subsonicFilter1.setCoefficients(coeffs);
+        subsonicFilter2.setCoefficients(coeffs);
+    };
+    updateSubsonicFilter();
 
     // Parametric Sub-Bass Punch Filter
     dsp::BiquadFilter bassPunchFilter;
@@ -272,10 +285,11 @@ int main(int argc, char* argv[]) {
     };
     updateBassPunch();
 
+    // Limiters: 150ms release on woofer prevents low-frequency waveform ripple and buzz/rumble
     dsp::PeakLimiter limiterAux1;
     dsp::PeakLimiter limiterAux2;
     limiterAux1.configure(sampleRate, -0.1f, 0.0f, 25.0f);
-    limiterAux2.configure(sampleRate, -0.1f, 0.0f, 25.0f);
+    limiterAux2.configure(sampleRate, -0.1f, 0.0f, 150.0f);
 
     // Live VU Detectors
     dsp::PeakRmsDetector meterIn;
@@ -313,6 +327,7 @@ int main(int argc, char* argv[]) {
         const uint8_t mode = routingMode.load(std::memory_order_relaxed);
         const bool invert = phaseInvert.load(std::memory_order_relaxed);
         const float punchDb = bassBoostDb.load(std::memory_order_relaxed);
+        const bool enableRumbleFilter = antiRumbleActive.load(std::memory_order_relaxed);
 
         const float satGain = aux1Muted.load(std::memory_order_relaxed) ? 0.0f :
             std::pow(10.0f, aux1GainDb.load(std::memory_order_relaxed) / 20.0f);
@@ -338,7 +353,7 @@ int main(int argc, char* argv[]) {
         crossoverR.processBlock(bufInR.data(), bufLowR.data(), bufHighR.data(), frames);
 
         // Acoustic mono bass sum without -6dB attenuation drop
-        // Full acoustic power + phase control + sub-bass punch
+        // Full acoustic power + Anti-Rumble filter + phase control + sub-bass punch
         for (uint32_t f = 0; f < frames; ++f) {
             float satL = bufHighL[f] * satGain;
             float satR = bufHighR[f] * satGain;
@@ -346,10 +361,17 @@ int main(int argc, char* argv[]) {
             // Acoustic sum: 0.7071 * (LowL + LowR) for equal acoustic energy
             float monoBass = 0.7071f * (bufLowL[f] + bufLowR[f]) * wooferGain;
 
+            // Subsonic Anti-Rumble Filter: cuts off muddy infrasonic flapping (<30 Hz)
+            if (enableRumbleFilter) {
+                monoBass = subsonicFilter2.processSample(subsonicFilter1.processSample(monoBass));
+            }
+
+            // Punch Boost
             if (punchDb > 0.01f) {
                 monoBass = bassPunchFilter.processSample(monoBass);
             }
 
+            // Phase Alignment
             if (invert) {
                 monoBass = -monoBass;
             }
@@ -553,6 +575,28 @@ int main(int argc, char* argv[]) {
                 satelliteHpBypass.store(hp);
                 statusMsg = hp ? "Satellite High-Pass: [BYPASSED / FULL RANGE (No Missing Frequencies!)]" :
                                  "Satellite High-Pass: [ACTIVE (Cutoff at " + std::to_string(static_cast<int>(satelliteHpFreq.load())) + " Hz)]";
+            } else if (key == 'u' || key == 'U') {
+                // Cycle Anti-Rumble Subsonic Filter: 30 Hz -> 25 Hz -> 35 Hz -> OFF -> 30 Hz
+                if (!antiRumbleActive.load()) {
+                    antiRumbleActive.store(true);
+                    antiRumbleFreq.store(30.0f);
+                    updateSubsonicFilter();
+                    statusMsg = "Anti-Rumble Filter: [ACTIVE: 30 Hz Cutoff (Tight, Clean & Punchy)]";
+                } else {
+                    float f = antiRumbleFreq.load();
+                    if (f < 28.0f) {
+                        antiRumbleFreq.store(35.0f);
+                        updateSubsonicFilter();
+                        statusMsg = "Anti-Rumble Filter: [ACTIVE: 35 Hz Cutoff (Maximum Tightness / No Flapping)]";
+                    } else if (f < 32.0f) {
+                        antiRumbleFreq.store(25.0f);
+                        updateSubsonicFilter();
+                        statusMsg = "Anti-Rumble Filter: [ACTIVE: 25 Hz Cutoff (Deep & Clean)]";
+                    } else {
+                        antiRumbleActive.store(false);
+                        statusMsg = "Anti-Rumble Filter: [OFF / BYPASSED (Can Rumble)]";
+                    }
+                }
             } else if (key == 'b' || key == 'B') {
                 // Cycle Sub-Bass Punch: 0dB -> +6dB -> +12dB -> +18dB -> 0dB
                 float cur = bassBoostDb.load();
@@ -580,9 +624,12 @@ int main(int argc, char* argv[]) {
                 updateBassPunch();
                 satelliteHpBypass.store(true);
                 wooferLpFreq.store(120.0f);
+                antiRumbleActive.store(true);
+                antiRumbleFreq.store(30.0f);
+                updateSubsonicFilter();
                 phaseInvert.store(false);
                 aux2Muted.store(false);
-                statusMsg = "Woofer Volume reset to +6 dB (Full-Range Satellites, 120 Hz Woofer)";
+                statusMsg = "Woofer Volume reset to +6 dB (Tight Anti-Rumble, Full-Range Satellites, 120 Hz Woofer)";
             } else if (key == '+' || key == '=') {
                 float f = wooferLpFreq.load() + 5.0f;
                 if (f > 400.0f) f = 400.0f;
@@ -626,6 +673,9 @@ int main(int argc, char* argv[]) {
         int wooferPercent = aux2Muted.load() ? 0 : static_cast<int>(gLin * 100.0f);
 
         std::cout << "Input Source         : " << (useTestTone.load() ? "[SYNTH DUAL-TONE: 50Hz + 800Hz]" : "[WINDOWS PC AUDIO INGEST]") << "\n";
+        std::cout << "ANTI-RUMBLE FILTER   : ["
+                  << (antiRumbleActive.load() ? ("ACTIVE: " + std::to_string(static_cast<int>(antiRumbleFreq.load())) + " Hz Subsonic (Tight & Punchy)") : "OFF / BYPASSED (Can Rumble)")
+                  << "]  <-- Toggle: [U]\n";
         std::cout << "WOOFER LOW-PASS FREQ : [" << std::fixed << std::setprecision(0) << wooferLpFreq.load()
                   << " Hz] (" << (lrFourthOrder.load() ? "24 dB/oct Sharp" : "12 dB/oct Smooth") << ")"
                   << "        <-- Adjust: [+] / [-] / [F] / [Arrows]\n";
@@ -656,18 +706,19 @@ int main(int argc, char* argv[]) {
                   << makeVuBar(dbAux2) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux2 << " dBFS\n\n";
 
         std::cout << "--- INSTANT LIVE SHORTCUTS ---\n";
+        std::cout << "  [U]              : TOGGLE Anti-Rumble Filter (30Hz Tight -> 25Hz -> 35Hz -> OFF)\n";
         std::cout << "  [H]              : TOGGLE Satellite High-Pass (FULL RANGE vs CUTOFF - fixes missing notes!)\n";
         std::cout << "  [+] / [Right]    : RAISE Woofer Low-Pass Cutoff Frequency (+5 Hz)\n";
         std::cout << "  [-] / [Left]     : LOWER Woofer Low-Pass Cutoff Frequency (-5 Hz)\n";
-        std::cout << "  [F]              : TYPE exact Woofer Cutoff Frequency (e.g. 140 Hz or 160 Hz)\n";
+        std::cout << "  [F]              : TYPE exact Woofer Cutoff Frequency (e.g. 100 Hz, 120 Hz, 140 Hz)\n";
         std::cout << "  [W] / [Up]       : INCREASE Woofer Volume (+2 dB up to +30 dB)\n";
         std::cout << "  [S] / [Down]     : DECREASE Woofer Volume (-2 dB)\n";
-        std::cout << "  [V]              : TYPE exact Woofer Volume (e.g. +12 dB or +20 dB)\n";
+        std::cout << "  [V]              : TYPE exact Woofer Volume (e.g. +8 dB or +15 dB)\n";
         std::cout << "  [B]              : Cycle Sub-Bass Punch Boost (Flat -> +6dB -> +12dB -> +18dB)\n";
-        std::cout << "  [P]              : Invert Subwoofer Phase (0° vs 180° - fixes thin bass!)\n";
+        std::cout << "  [P]              : Invert Subwoofer Phase (0° vs 180° - fixes thin/boomy bass!)\n";
         std::cout << "  [O]              : Toggle Crossover Slope (24 dB/oct Sharp vs 12 dB/oct Smooth)\n";
         std::cout << "  [M]              : MUTE / UNMUTE Woofer Bass\n";
-        std::cout << "  [R]              : RESET to Default (+6 dB, Full-Range Satellites, 120 Hz Woofer)\n";
+        std::cout << "  [R]              : RESET to Defaults (Tight Anti-Rumble, 120 Hz, +6 dB)\n";
         std::cout << "  [1] / [2] / [3]  : Switch 2.1 Mode / Split-Stereo / Dual-Hardware\n";
         std::cout << "  [4] / [5]        : Solo Woofer (Bass Only) / Solo Satellites (Highs Only)\n";
         std::cout << "  [C]              : Toggle Crossover Active vs Full-Range Bypass\n";
