@@ -140,6 +140,16 @@ add_executable(maxxdsp_cli
 target_link_libraries(maxxdsp_cli PRIVATE maxxdsp_service)
 set_project_warnings(maxxdsp_cli)
 
+add_executable(maxxdsp_live_tuner
+    tools/live_tuner/main.cpp
+)
+target_link_libraries(maxxdsp_live_tuner PRIVATE
+    maxxdsp_routing
+    maxxdsp_device
+    maxxdsp_config
+)
+set_project_warnings(maxxdsp_live_tuner)
+
 # -----------------------------------------------------------------------------
 # maxxdsp_tests
 # -----------------------------------------------------------------------------
