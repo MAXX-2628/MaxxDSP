@@ -157,6 +157,7 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_routing
     maxxdsp_device
     maxxdsp_config
+    ws2_32
 )
 set_project_warnings(maxxdsp_aux_router)
 

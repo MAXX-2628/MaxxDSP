@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MaxxDSP Studio Control Center</title>
+  <style>
+    :root {
+      --bg-dark: #0a0d14;
+      --bg-card: #121824;
+      --bg-card-hover: #172030;
+      --border: #222d42;
+      --cyan: #00e5ff;
+      --cyan-glow: rgba(0, 229, 255, 0.25);
+      --amber: #ff7700;
+      --amber-glow: rgba(255, 119, 0, 0.25);
+      --green: #00e676;
+      --red: #ff1744;
+      --text: #e2e8f0;
+      --text-muted: #8899b0;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+    }
+    body {
+      background: var(--bg-dark);
+      color: var(--text);
+      padding: 16px 24px;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    /* Top Bar */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+    .logo-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo-badge {
+      background: linear-gradient(135deg, var(--cyan), var(--amber));
+      color: #000;
+      font-weight: 900;
+      font-size: 14px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      letter-spacing: 1px;
+    }
+    .title-group h1 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .title-group p {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 230, 118, 0.1);
+      border: 1px solid rgba(0, 230, 118, 0.3);
+      color: var(--green);
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--green);
+      border-radius: 50%;
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover {
+      background: var(--bg-card-hover);
+      border-color: #384865;
+    }
+    .btn-active {
+      background: var(--amber) !important;
+      border-color: var(--amber) !important;
+      color: #000 !important;
+      box-shadow: 0 0 12px var(--amber-glow);
+    }
+    .btn-cyan {
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .btn-cyan:hover {
+      background: rgba(0, 229, 255, 0.15);
+    }
+    /* Grid layout */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-sat {
+      background: rgba(0, 229, 255, 0.15);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 229, 255, 0.3);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    .badge-woofer {
+      background: rgba(255, 119, 0, 0.15);
+      color: var(--amber);
+      border: 1px solid rgba(255, 119, 0, 0.3);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    /* Device Selectors */
+    .device-row {
+      margin-bottom: 14px;
+    }
+    .device-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+    select {
+      width: 100%;
+      background: #0d121c;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      outline: none;
+      cursor: pointer;
+    }
+    select:focus {
+      border-color: var(--cyan);
+    }
+    /* Routing Mode Pills */
+    .pills-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    .pill {
+      background: #0d121c;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pill:hover {
+      border-color: #3a4b6b;
+      color: var(--text);
+    }
+    .pill.active {
+      background: rgba(0, 229, 255, 0.15);
+      border-color: var(--cyan);
+      color: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan-glow);
+    }
+    /* Sliders and controls */
+    .control-block {
+      margin-top: 14px;
+    }
+    .control-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .slider-val {
+      color: var(--cyan);
+      font-family: monospace;
+      font-size: 14px;
+    }
+    .slider-val-amber {
+      color: var(--amber);
+      font-family: monospace;
+      font-size: 14px;
+    }
+    input[type=range] {
+      width: 100%;
+      height: 6px;
+      background: #0d121c;
+      border-radius: 3px;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--cyan);
+      cursor: pointer;
+      box-shadow: 0 0 10px var(--cyan-glow);
+      transition: transform 0.1s;
+    }
+    input[type=range].amber-thumb::-webkit-slider-thumb {
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber-glow);
+    }
+    input[type=range]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    /* Buttons bar */
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .btn-row .btn {
+      flex: 1;
+      justify-content: center;
+      font-size: 11px;
+      padding: 6px 8px;
+    }
+    /* Visual Crossover Canvas */
+    .crossover-canvas-box {
+      width: 100%;
+      height: 150px;
+      background: #0a0e17;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      position: relative;
+      margin-top: 10px;
+      overflow: hidden;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    /* Studio VU Meters */
+    .meters-card {
+      grid-column: span 2;
+    }
+    .meter-row {
+      display: flex;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 14px;
+    }
+    .meter-label {
+      width: 160px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .meter-bar-outer {
+      flex: 1;
+      height: 14px;
+      background: #090c12;
+      border: 1px solid #1c2638;
+      border-radius: 4px;
+      position: relative;
+      overflow: hidden;
+    }
+    .meter-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #00e676 0%, #ffea00 75%, #ff1744 95%);
+      border-radius: 3px;
+      transition: width 0.05s ease-out;
+    }
+    .meter-val {
+      width: 70px;
+      text-align: right;
+      font-family: monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    /* Footer */
+    footer {
+      display: flex;
+      justify-content: space-between;
+      color: var(--text-muted);
+      font-size: 11px;
+      margin-top: 20px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Header -->
+  <header>
+    <div class="logo-group">
+      <div class="logo-badge">MAXXDSP</div>
+      <div class="title-group">
+        <h1>Studio Control Center</h1>
+        <p>Real-Time Crossover & Audio Router Engine</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="status-badge">
+        <div class="pulse-dot"></div>
+        <span id="txt-engine-status">WASAPI ENGINE ACTIVE</span>
+      </div>
+      <button class="btn" id="btn-test-tone" onclick="toggleTestTone()">
+        <span id="tone-indicator">&#9654;</span> Test Synth (50Hz + 800Hz)
+      </button>
+      <button class="btn btn-cyan" onclick="resetDefaults()">Reset Defaults</button>
+    </div>
+  </header>
+
+  <!-- Main Grid -->
+  <div class="grid">
+
+    <!-- Endpoint Routing Card -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Hardware Output Routing</span>
+        </div>
+        <button class="btn" onclick="applyEndpoints()" style="font-size: 11px; padding: 4px 10px;">Apply Devices</button>
+      </div>
+
+      <div class="device-row">
+        <div class="device-label">
+          <span>AUX 1: Primary Speakers</span>
+          <span class="badge-sat">HIGHS & MIDS ONLY (&gt; Fc) - ZERO BASS</span>
+        </div>
+        <select id="sel-aux1"></select>
+      </div>
+
+      <div class="device-row">
+        <div class="device-label">
+          <span>AUX 2: Subwoofer Output</span>
+          <span class="badge-woofer">BASS ONLY (&lt; Fc) - ZERO HIGHS</span>
+        </div>
+        <select id="sel-aux2"></select>
+      </div>
+
+      <div style="margin-top: 16px;">
+        <div class="device-label"><span>Routing Mode</span></div>
+        <div class="pills-group" id="routing-pills">
+          <div class="pill active" onclick="setRoutingMode(0)">Dual-Hardware Split</div>
+          <div class="pill" onclick="setRoutingMode(1)">Split-Stereo Jack</div>
+          <div class="pill" onclick="setRoutingMode(2)">2.1 Blend Mode</div>
+          <div class="pill" onclick="setRoutingMode(3)">Solo Subwoofer</div>
+          <div class="pill" onclick="setRoutingMode(4)">Solo Satellites</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Crossover Visualizer Card -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Linkwitz-Riley Crossover</span>
+        </div>
+        <div style="display:flex; gap: 6px;">
+          <button class="btn" id="btn-sat-hp" onclick="toggleSatHp()" style="font-size: 11px; padding: 4px 8px;">HP: ACTIVE (NO BASS)</button>
+          <button class="btn" id="btn-slope" onclick="toggleSlope()" style="font-size: 11px; padding: 4px 8px;">24 dB/oct LR4</button>
+        </div>
+      </div>
+
+      <div class="crossover-canvas-box">
+        <canvas id="crossoverCanvas"></canvas>
+      </div>
+
+      <div class="control-block">
+        <div class="control-header">
+          <span>Cutoff Frequency</span>
+          <span class="slider-val" id="lbl-crossover-freq">100 Hz</span>
+        </div>
+        <input type="range" id="rng-crossover-freq" min="30" max="300" step="1" value="100" oninput="onCrossoverFreqChange(this.value)">
+        <div class="btn-row">
+          <button class="btn" onclick="setCrossover(80)">80 Hz THX</button>
+          <button class="btn" onclick="setCrossover(100)">100 Hz Balanced</button>
+          <button class="btn" onclick="setCrossover(120)">120 Hz Punchy</button>
+          <button class="btn" onclick="setCrossover(150)">150 Hz Desktop</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subwoofer Bass Tuning Rack -->
+    <div class="card" style="grid-column: span 2;">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Subwoofer Bass Management Rack</span>
+          <span class="badge-woofer">Sub-Bass & Acoustic Tuning</span>
+        </div>
+        <div style="display:flex; gap: 8px;">
+          <button class="btn" id="btn-phase" onclick="togglePhase()">Phase: 0&deg; Normal</button>
+          <button class="btn" id="btn-aux2-mute" onclick="toggleWooferMute()">Woofer: Unmuted</button>
+        </div>
+      </div>
+
+      <div class="grid" style="margin-bottom: 0;">
+        <!-- Woofer Volume -->
+        <div>
+          <div class="control-header">
+            <span>Subwoofer Volume Gain</span>
+            <span class="slider-val-amber" id="lbl-woofer-gain">+6.0 dB (200%)</span>
+          </div>
+          <input type="range" class="amber-thumb" id="rng-woofer-gain" min="-30" max="30" step="0.5" value="6" oninput="onWooferGainChange(this.value)">
+          <div class="btn-row">
+            <button class="btn" onclick="setWooferGain(-6)">-6 dB</button>
+            <button class="btn" onclick="setWooferGain(0)">0 dB Flat</button>
+            <button class="btn" onclick="setWooferGain(6)">+6 dB Default</button>
+            <button class="btn" onclick="setWooferGain(12)">+12 dB Heavy</button>
+            <button class="btn" onclick="setWooferGain(18)">+18 dB Thunder</button>
+          </div>
+        </div>
+
+        <!-- Filters (Anti-Rumble & Punch) -->
+        <div>
+          <div class="device-label" style="margin-bottom: 8px;">
+            <span>Anti-Rumble Subsonic Filter (High-Pass)</span>
+            <span style="color: var(--text-muted); font-size: 11px;">Prevents flapping & room boom</span>
+          </div>
+          <div class="btn-row" id="rumble-btns">
+            <button class="btn btn-active" onclick="setRumble(30)">30 Hz Tight</button>
+            <button class="btn" onclick="setRumble(25)">25 Hz Deep</button>
+            <button class="btn" onclick="setRumble(35)">35 Hz Ultra-Punch</button>
+            <button class="btn" onclick="setRumble(0)">Bypassed</button>
+          </div>
+
+          <div class="device-label" style="margin-top: 14px; margin-bottom: 8px;">
+            <span>Sub-Bass Punch Boost (60 Hz Parametric Slam)</span>
+          </div>
+          <div class="btn-row" id="punch-btns">
+            <button class="btn btn-active" onclick="setPunch(0)">Flat (0 dB)</button>
+            <button class="btn" onclick="setPunch(6)">+6 dB Slam</button>
+            <button class="btn" onclick="setPunch(12)">+12 dB Beast</button>
+            <button class="btn" onclick="setPunch(18)">+18 dB Max</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Studio Meters -->
+    <div class="card meters-card">
+      <div class="card-header">
+        <div class="card-title">
+          <span>Real-Time Studio Peak & Dynamic Meters (60 FPS)</span>
+        </div>
+        <span style="font-size: 12px; color: var(--text-muted);">Calibrated in dBFS (Decibels relative to Full Scale)</span>
+      </div>
+
+      <div class="meter-row">
+        <div class="meter-label">INPUT: Windows Audio Ingest</div>
+        <div class="meter-bar-outer">
+          <div class="meter-bar-fill" id="meter-in"></div>
+        </div>
+        <div class="meter-val" id="val-meter-in">-&infin; dB</div>
+      </div>
+
+      <div class="meter-row">
+        <div class="meter-label">AUX 1: Satellites (Highs Only)</div>
+        <div class="meter-bar-outer">
+          <div class="meter-bar-fill" id="meter-aux1"></div>
+        </div>
+        <div class="meter-val" id="val-meter-aux1">-&infin; dB</div>
+      </div>
+
+      <div class="meter-row">
+        <div class="meter-label">AUX 2: Subwoofer (Bass Only)</div>
+        <div class="meter-bar-outer">
+          <div class="meter-bar-fill" id="meter-aux2"></div>
+        </div>
+        <div class="meter-val" id="val-meter-aux2">-&infin; dB</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Footer -->
+  <footer>
+    <span>MaxxDSP v0.1.0 &bull; High-Performance C++20 WASAPI Engine &bull; Zero-Latency Lock-Free Routing</span>
+    <span>Connected: http://localhost:8080/</span>
+  </footer>
+
+  <script>
+    // State
+    let currentDevices = [];
+    let state = {
+      crossoverFreq: 100,
+      satHpBypass: false,
+      routingMode: 0,
+      wooferGainDb: 6.0,
+      antiRumbleActive: true,
+      antiRumbleFreq: 30,
+      bassBoostDb: 0,
+      phaseInvert: false,
+      lrFourthOrder: true,
+      useTestTone: false,
+      aux2Muted: false,
+      aux1Idx: 1,
+      aux2Idx: 2
+    };
+
+    // Load available audio devices
+    async function loadDevices() {
+      try {
+        const res = await fetch('/api/devices');
+        const data = await res.json();
+        currentDevices = data.devices || [];
+
+        const sel1 = document.getElementById('sel-aux1');
+        const sel2 = document.getElementById('sel-aux2');
+        sel1.innerHTML = '';
+        sel2.innerHTML = '';
+
+        currentDevices.forEach(d => {
+          const opt1 = document.createElement('option');
+          opt1.value = d.idx;
+          opt1.textContent = `[${d.idx}] ${d.name}` + (d.isDefault ? ' (DEFAULT)' : '');
+          if (d.idx === data.aux1Idx) opt1.selected = true;
+          sel1.appendChild(opt1);
+
+          const opt2 = document.createElement('option');
+          opt2.value = d.idx;
+          opt2.textContent = `[${d.idx}] ${d.name}` + (d.isDefault ? ' (DEFAULT)' : '');
+          if (d.idx === data.aux2Idx) opt2.selected = true;
+          sel2.appendChild(opt2);
+        });
+      } catch (e) {
+        console.error("Could not fetch devices:", e);
+      }
+    }
+
+    // Apply endpoint hardware change
+    async function applyEndpoints() {
+      const a1 = document.getElementById('sel-aux1').value;
+      const a2 = document.getElementById('sel-aux2').value;
+      try {
+        await fetch(`/api/switch_devices?aux1=${a1}&aux2=${a2}`, { method: 'POST' });
+        loadDevices();
+      } catch (e) {
+        console.error("Device switch failed:", e);
+      }
+    }
+
+    // Controls
+    function onCrossoverFreqChange(val) {
+      document.getElementById('lbl-crossover-freq').textContent = `${val} Hz`;
+      drawCrossover(val);
+      postControl({ crossoverFreq: parseFloat(val) });
+    }
+
+    function setCrossover(hz) {
+      document.getElementById('rng-crossover-freq').value = hz;
+      onCrossoverFreqChange(hz);
+    }
+
+    function onWooferGainChange(val) {
+      const g = parseFloat(val);
+      const lin = Math.round(Math.pow(10, g / 20) * 100);
+      document.getElementById('lbl-woofer-gain').textContent = `${g >= 0 ? '+' : ''}${g.toFixed(1)} dB (${lin}%)`;
+      postControl({ wooferGainDb: g });
+    }
+
+    function setWooferGain(val) {
+      document.getElementById('rng-woofer-gain').value = val;
+      onWooferGainChange(val);
+    }
+
+    function setRoutingMode(mode) {
+      postControl({ routingMode: mode });
+      updateModePills(mode);
+    }
+
+    function updateModePills(mode) {
+      const pills = document.querySelectorAll('#routing-pills .pill');
+      pills.forEach((p, idx) => {
+        p.classList.toggle('active', idx === mode);
+      });
+    }
+
+    function toggleSatHp() {
+      postControl({ toggleSatHp: 1 });
+    }
+
+    function toggleSlope() {
+      postControl({ toggleSlope: 1 });
+    }
+
+    function togglePhase() {
+      postControl({ togglePhase: 1 });
+    }
+
+    function toggleWooferMute() {
+      postControl({ toggleWooferMute: 1 });
+    }
+
+    function toggleTestTone() {
+      postControl({ toggleTestTone: 1 });
+    }
+
+    function resetDefaults() {
+      postControl({ reset: 1 });
+    }
+
+    function setRumble(hz) {
+      postControl({ antiRumbleFreq: hz });
+    }
+
+    function setPunch(db) {
+      postControl({ bassBoostDb: db });
+    }
+
+    async function postControl(params) {
+      const query = new URLSearchParams(params).toString();
+      try {
+        await fetch(`/api/control?${query}`, { method: 'POST' });
+      } catch (e) {
+        console.error("Control post failed:", e);
+      }
+    }
+
+    // Dynamic Crossover Graph drawing
+    function drawCrossover(fc) {
+      const canvas = document.getElementById('crossoverCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width = canvas.parentElement.clientWidth;
+      const h = canvas.height = canvas.parentElement.clientHeight;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Logarithmic mapping: 20 Hz to 20,000 Hz
+      const minLog = Math.log10(20);
+      const maxLog = Math.log10(20000);
+      const xFromFreq = f => ((Math.log10(f) - minLog) / (maxLog - minLog)) * w;
+
+      // Draw Grid Lines
+      ctx.strokeStyle = '#1b2333';
+      ctx.lineWidth = 1;
+      const freqs = [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+      freqs.forEach(f => {
+        const x = xFromFreq(f);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+
+        ctx.fillStyle = '#445570';
+        ctx.font = '10px monospace';
+        ctx.fillText(f >= 1000 ? `${f/1000}k` : f, x + 3, h - 5);
+      });
+
+      const xCut = xFromFreq(fc);
+
+      // Subwoofer Curve (Amber) - Low Pass 24 dB/oct
+      ctx.beginPath();
+      ctx.moveTo(0, 30);
+      for (let x = 0; x < w; x += 2) {
+        const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
+        const ratio = f / fc;
+        const mag = 1 / Math.sqrt(1 + Math.pow(ratio, 8)); // 4th order LR
+        const y = 30 + (1 - mag) * (h - 40);
+        ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#ff7700';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Satellites Curve (Cyan) - High Pass 24 dB/oct
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x < w; x += 2) {
+        const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
+        const ratio = fc / f;
+        const mag = 1 / Math.sqrt(1 + Math.pow(ratio, 8)); // 4th order LR
+        const y = 30 + (1 - mag) * (h - 40);
+        ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Vertical Crossover Split Line
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.moveTo(xCut, 0);
+      ctx.lineTo(xCut, h);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Label at Split
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(`${Math.round(fc)} Hz`, xCut - 20, 20);
+    }
+
+    // Fast Telemetry Polling Loop (50ms)
+    async function pollStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const s = await res.json();
+
+        // Update meters (db: -60 to 0 dBFS -> width: 0% to 100%)
+        const dbToWidth = db => {
+          if (db <= -60) return 0;
+          if (db >= 0) return 100;
+          return Math.round(((db + 60) / 60) * 100);
+        };
+
+        const wIn = dbToWidth(s.meterIn);
+        const wAux1 = dbToWidth(s.meterAux1);
+        const wAux2 = dbToWidth(s.meterAux2);
+
+        document.getElementById('meter-in').style.width = `${wIn}%`;
+        document.getElementById('meter-aux1').style.width = `${wAux1}%`;
+        document.getElementById('meter-aux2').style.width = `${wAux2}%`;
+
+        document.getElementById('val-meter-in').textContent = s.meterIn <= -59 ? '-inf dB' : `${s.meterIn.toFixed(1)} dBFS`;
+        document.getElementById('val-meter-aux1').textContent = s.meterAux1 <= -59 ? '-inf dB' : `${s.meterAux1.toFixed(1)} dBFS`;
+        document.getElementById('val-meter-aux2').textContent = s.meterAux2 <= -59 ? '-inf dB' : `${s.meterAux2.toFixed(1)} dBFS`;
+
+        // Update UI controls when changed externally
+        if (Math.abs(s.crossoverFreq - state.crossoverFreq) > 0.5) {
+          document.getElementById('rng-crossover-freq').value = s.crossoverFreq;
+          document.getElementById('lbl-crossover-freq').textContent = `${Math.round(s.crossoverFreq)} Hz`;
+          drawCrossover(s.crossoverFreq);
+          state.crossoverFreq = s.crossoverFreq;
+        }
+
+        if (Math.abs(s.wooferGainDb - state.wooferGainDb) > 0.2) {
+          document.getElementById('rng-woofer-gain').value = s.wooferGainDb;
+          const lin = Math.round(Math.pow(10, s.wooferGainDb / 20) * 100);
+          document.getElementById('lbl-woofer-gain').textContent = `${s.wooferGainDb >= 0 ? '+' : ''}${s.wooferGainDb.toFixed(1)} dB (${lin}%)`;
+          state.wooferGainDb = s.wooferGainDb;
+        }
+
+        // Routing pills
+        if (s.routingMode !== state.routingMode) {
+          updateModePills(s.routingMode);
+          state.routingMode = s.routingMode;
+        }
+
+        // Sat HP button
+        const btnHp = document.getElementById('btn-sat-hp');
+        if (s.satHpBypass) {
+          btnHp.textContent = 'HP: BYPASS (FULL RANGE)';
+          btnHp.classList.add('btn-active');
+        } else {
+          btnHp.textContent = 'HP: ACTIVE (NO BASS)';
+          btnHp.classList.remove('btn-active');
+        }
+
+        // Slope button
+        const btnSlope = document.getElementById('btn-slope');
+        btnSlope.textContent = s.lrFourthOrder ? '24 dB/oct LR4' : '12 dB/oct LR2';
+
+        // Phase button
+        const btnPhase = document.getElementById('btn-phase');
+        btnPhase.textContent = s.phaseInvert ? 'Phase: 180° Inverted' : 'Phase: 0° Normal';
+        btnPhase.classList.toggle('btn-active', s.phaseInvert);
+
+        // Woofer Mute button
+        const btnMute = document.getElementById('btn-aux2-mute');
+        btnMute.textContent = s.aux2Muted ? 'Woofer: MUTED' : 'Woofer: Unmuted';
+        btnMute.classList.toggle('btn-active', s.aux2Muted);
+
+        // Test Tone button
+        const btnTone = document.getElementById('btn-test-tone');
+        btnTone.classList.toggle('btn-active', s.useTestTone);
+
+        // Anti-Rumble buttons highlight
+        const rumbleBtns = document.querySelectorAll('#rumble-btns .btn');
+        rumbleBtns.forEach(b => {
+          if (!s.antiRumbleActive && b.textContent.includes('Bypassed')) b.classList.add('btn-active');
+          else if (s.antiRumbleActive && b.textContent.includes(`${Math.round(s.antiRumbleFreq)} Hz`)) b.classList.add('btn-active');
+          else b.classList.remove('btn-active');
+        });
+
+        // Punch buttons highlight
+        const punchBtns = document.querySelectorAll('#punch-btns .btn');
+        punchBtns.forEach(b => {
+          if (s.bassBoostDb < 1 && b.textContent.includes('Flat')) b.classList.add('btn-active');
+          else if (s.bassBoostDb >= 5 && s.bassBoostDb < 9 && b.textContent.includes('+6 dB')) b.classList.add('btn-active');
+          else if (s.bassBoostDb >= 10 && s.bassBoostDb < 15 && b.textContent.includes('+12 dB')) b.classList.add('btn-active');
+          else if (s.bassBoostDb >= 16 && b.textContent.includes('+18 dB')) b.classList.add('btn-active');
+          else b.classList.remove('btn-active');
+        });
+
+      } catch (e) {
+        // Router might be restarting or offline
+      }
+    }
+
+    // Startup
+    window.addEventListener('load', () => {
+      loadDevices();
+      drawCrossover(100);
+      setInterval(pollStatus, 50);
+      window.addEventListener('resize', () => drawCrossover(state.crossoverFreq));
+    });
+  </script>
+</body>
+</html>
