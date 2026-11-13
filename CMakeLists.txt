@@ -47,6 +47,8 @@ set_project_warnings(maxxdsp_config)
 add_library(maxxdsp_device STATIC
     src/device/DeviceEnumerator.cpp
     src/device/DeviceEnumerator.hpp
+    src/device/DeviceNotificationClient.cpp
+    src/device/DeviceNotificationClient.hpp
     src/device/WasapiPlaybackClient.cpp
     src/device/WasapiPlaybackClient.hpp
     src/device/WasapiCaptureClient.cpp
@@ -153,6 +155,7 @@ add_executable(maxxdsp_tests
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
+    tests/dsp/Test_StabilitySoak.cpp
 )
 
 target_link_libraries(maxxdsp_tests PRIVATE
