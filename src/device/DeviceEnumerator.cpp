@@ -10,6 +10,27 @@
 
 using Microsoft::WRL::ComPtr;
 
+// Undocumented Windows Core Audio Policy Config interface
+class DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8")
+IPolicyConfig : public IUnknown
+{
+public:
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDevicePeriod(PCWSTR, int, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE CreateSession(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, int, void*, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, int) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY&, const PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+
+class DECLSPEC_UUID("870af99c-171d-4f9e-af0d-e63df40c2bc9")
+CPolicyConfigClient;
+
 namespace maxxdsp::device {
 
 struct DeviceEnumerator::Impl {
@@ -144,6 +165,32 @@ AudioDeviceInfo DeviceEnumerator::getDefaultRenderDevice() {
         info = m_impl->extractDeviceInfo(defaultDevice.Get(), defaultId);
     }
     return info;
+}
+
+bool DeviceEnumerator::setDefaultPlaybackEndpoint(const std::wstring& endpointId) {
+    if (endpointId.empty()) return false;
+
+    ComPtr<IPolicyConfig> policyConfig;
+    HRESULT hr = CoCreateInstance(
+        __uuidof(CPolicyConfigClient),
+        nullptr,
+        CLSCTX_ALL,
+        __uuidof(IPolicyConfig),
+        reinterpret_cast<void**>(policyConfig.GetAddressOf())
+    );
+
+    if (FAILED(hr) || !policyConfig) {
+        return false;
+    }
+
+    // Set for Console (games/general), Multimedia (music/video), and Communications (calls)
+    hr = policyConfig->SetDefaultEndpoint(endpointId.c_str(), eConsole);
+    if (FAILED(hr)) return false;
+
+    policyConfig->SetDefaultEndpoint(endpointId.c_str(), eMultimedia);
+    policyConfig->SetDefaultEndpoint(endpointId.c_str(), eCommunications);
+
+    return true;
 }
 
 } // namespace maxxdsp::device

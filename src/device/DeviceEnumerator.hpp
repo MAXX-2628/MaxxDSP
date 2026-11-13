@@ -37,6 +37,9 @@ public:
     // Get default render endpoint
     [[nodiscard]] AudioDeviceInfo getDefaultRenderDevice();
 
+    // Set default render endpoint (system-wide for Console, Multimedia, Communications)
+    bool setDefaultPlaybackEndpoint(const std::wstring& endpointId);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

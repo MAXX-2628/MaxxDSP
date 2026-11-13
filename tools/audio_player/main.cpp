@@ -5,25 +5,63 @@
 #include <numbers>
 #include <thread>
 #include <chrono>
+#include <string>
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
     std::cout << "============================================================\n";
     std::cout << "          MaxxDSP WASAPI Physical Playback Probe            \n";
     std::cout << "============================================================\n\n";
 
     maxxdsp::device::DeviceEnumerator enumerator;
+    auto devices = enumerator.enumerateRenderDevices(maxxdsp::device::EndpointState::Active);
     auto def = enumerator.getDefaultRenderDevice();
 
-    std::wcout << L"Selected Default Output Device:\n";
-    std::wcout << L"  Name       : " << def.friendlyName << L"\n";
-    std::wcout << L"  Sample Rate: " << def.sampleRate << L" Hz\n";
-    std::wcout << L"  Channels   : " << def.channelCount << L"\n\n";
+    size_t targetIdx = SIZE_MAX;
+
+    if (argc > 1) {
+        try {
+            int argNum = std::stoi(argv[1]);
+            if (argNum >= 1 && argNum <= static_cast<int>(devices.size())) {
+                targetIdx = static_cast<size_t>(argNum - 1);
+            }
+        } catch (...) {}
+    }
+
+    if (targetIdx == SIZE_MAX) {
+        // Default to system default device
+        for (size_t i = 0; i < devices.size(); ++i) {
+            if (devices[i].id == def.id) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (targetIdx == SIZE_MAX && !devices.empty()) {
+            targetIdx = 0;
+        }
+    }
+
+    std::cout << "Available Audio Render Devices:\n";
+    for (size_t i = 0; i < devices.size(); ++i) {
+        std::wcout << L"  [" << (i + 1) << L"] " << devices[i].friendlyName;
+        if (devices[i].id == def.id) std::wcout << L" *** (DEFAULT) ***";
+        if (i == targetIdx) std::wcout << L" <-- [TARGET]";
+        std::wcout << L"\n";
+    }
+    std::cout << "\n";
+
+    if (devices.empty()) {
+        std::cerr << "[ERROR] No audio playback devices found.\n";
+        return 1;
+    }
+
+    const auto& chosen = devices[targetIdx];
+    std::wcout << L"Testing Target Output Device: " << chosen.friendlyName << L"\n";
+    std::wcout << L"  Sample Rate: " << chosen.sampleRate << L" Hz\n";
+    std::wcout << L"  Channels   : " << chosen.channelCount << L"\n\n";
 
     maxxdsp::device::WasapiPlaybackClient player;
-    if (!player.initialize()) {
-        std::cerr << "[ERROR] Failed to initialize WASAPI Playback Client on default device.\n";
+    if (!player.initialize(chosen.id)) {
+        std::cerr << "[ERROR] Failed to initialize WASAPI Playback Client on target device.\n";
         return 1;
     }
 

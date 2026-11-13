@@ -20,6 +20,13 @@ struct WasapiCaptureClient::Impl {
     ComPtr<IAudioClient> audioClient;
     ComPtr<IAudioCaptureClient> captureClient;
 
+    // Silent keep-alive render client to drive the loopback clock on virtual endpoints
+    ComPtr<IAudioClient> keepAliveAudioClient;
+    ComPtr<IAudioRenderClient> keepAliveRenderClient;
+    std::thread keepAliveThread;
+    std::atomic<bool> keepAliveRunning{false};
+    UINT32 keepAliveBufferFrameCount = 0;
+
     WAVEFORMATEX* mixFormat = nullptr;
     bool isFloat = true;
     uint32_t sampleRate = 48000;
@@ -114,6 +121,23 @@ struct WasapiCaptureClient::Impl {
         hr = audioClient->GetService(__uuidof(IAudioCaptureClient), &captureClient);
         if (FAILED(hr) || !captureClient) return false;
 
+        // Initialize silent keep-alive render client to drive loopback clock
+        HRESULT hrKeep = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &keepAliveAudioClient);
+        if (SUCCEEDED(hrKeep) && keepAliveAudioClient) {
+            hrKeep = keepAliveAudioClient->Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                0,
+                1000000, // 100ms buffer
+                0,
+                mixFormat,
+                nullptr
+            );
+            if (SUCCEEDED(hrKeep)) {
+                keepAliveAudioClient->GetBufferSize(&keepAliveBufferFrameCount);
+                keepAliveAudioClient->GetService(__uuidof(IAudioRenderClient), &keepAliveRenderClient);
+            }
+        }
+
         return true;
     }
 
@@ -122,6 +146,32 @@ struct WasapiCaptureClient::Impl {
         if (!audioClient || !captureClient || !bufferReadyEvent) return false;
 
         ResetEvent(stopEvent);
+
+        // Start silent keep-alive stream
+        if (keepAliveAudioClient && keepAliveRenderClient) {
+            BYTE* pData = nullptr;
+            if (SUCCEEDED(keepAliveRenderClient->GetBuffer(keepAliveBufferFrameCount, &pData))) {
+                keepAliveRenderClient->ReleaseBuffer(keepAliveBufferFrameCount, AUDCLNT_BUFFERFLAGS_SILENT);
+            }
+            keepAliveAudioClient->Start();
+            keepAliveRunning.store(true);
+            keepAliveThread = std::thread([this]() {
+                while (keepAliveRunning.load(std::memory_order_relaxed)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    if (!keepAliveRunning.load(std::memory_order_relaxed)) break;
+                    UINT32 padding = 0;
+                    if (SUCCEEDED(keepAliveAudioClient->GetCurrentPadding(&padding))) {
+                        if (keepAliveBufferFrameCount > padding) {
+                            UINT32 framesAvailable = keepAliveBufferFrameCount - padding;
+                            BYTE* pBuf = nullptr;
+                            if (SUCCEEDED(keepAliveRenderClient->GetBuffer(framesAvailable, &pBuf))) {
+                                keepAliveRenderClient->ReleaseBuffer(framesAvailable, AUDCLNT_BUFFERFLAGS_SILENT);
+                            }
+                        }
+                    }
+                }
+            });
+        }
 
         HRESULT hr = audioClient->Start();
         if (FAILED(hr)) return false;
@@ -135,6 +185,8 @@ struct WasapiCaptureClient::Impl {
         if (!running.load()) return;
 
         running.store(false);
+        keepAliveRunning.store(false);
+
         if (stopEvent) {
             SetEvent(stopEvent);
         }
@@ -143,9 +195,18 @@ struct WasapiCaptureClient::Impl {
             captureThread.join();
         }
 
+        if (keepAliveThread.joinable()) {
+            keepAliveThread.join();
+        }
+
         if (audioClient) {
             audioClient->Stop();
             audioClient->Reset();
+        }
+
+        if (keepAliveAudioClient) {
+            keepAliveAudioClient->Stop();
+            keepAliveAudioClient->Reset();
         }
     }
 
