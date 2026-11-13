@@ -53,6 +53,10 @@ set_project_warnings(maxxdsp_config)
 add_library(maxxdsp_device STATIC
     src/device/DeviceEnumerator.cpp
     src/device/DeviceEnumerator.hpp
+    src/device/WasapiPlaybackClient.cpp
+    src/device/WasapiPlaybackClient.hpp
+    src/device/WasapiCaptureClient.cpp
+    src/device/WasapiCaptureClient.hpp
 )
 target_include_directories(maxxdsp_device PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -61,6 +65,7 @@ target_link_libraries(maxxdsp_device PUBLIC
     maxxdsp_audio_core
     ole32
     oleaut32
+    avrt
 )
 set_project_warnings(maxxdsp_device)
 
@@ -76,6 +81,17 @@ target_link_libraries(maxxdsp_device_probe PRIVATE
 set_project_warnings(maxxdsp_device_probe)
 
 # -----------------------------------------------------------------------------
+# maxxdsp_audio_player (Audio Playback Probe)
+# -----------------------------------------------------------------------------
+add_executable(maxxdsp_audio_player
+    tools/audio_player/main.cpp
+)
+target_link_libraries(maxxdsp_audio_player PRIVATE
+    maxxdsp_device
+)
+set_project_warnings(maxxdsp_audio_player)
+
+# -----------------------------------------------------------------------------
 # maxxdsp_tests
 # -----------------------------------------------------------------------------
 add_executable(maxxdsp_tests
@@ -83,6 +99,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_RingBuffer.cpp
     tests/unit/Test_ChannelMatrix.cpp
     tests/unit/Test_DeviceEnumerator.cpp
+    tests/unit/Test_WasapiClients.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
