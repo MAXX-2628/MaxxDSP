@@ -288,6 +288,52 @@ int main(int argc, char* argv[]) {
     dsp::LinkwitzRileyCrossover crossoverL;
     dsp::LinkwitzRileyCrossover crossoverR;
 
+    // Woofer Curve Shaping Parameters
+    std::atomic<int> wooferSlopeOrder{4}; // 2 = 12 dB/oct, 4 = 24 dB/oct, 8 = 48 dB/oct (Brickwall)
+    std::atomic<float> wooferKneeQ{0.7071f}; // 0.5 (Critically Damped) to 1.4 (Punchy Knee)
+    std::atomic<int> wooferCurveProfile{1}; // 0 = Flat, 1 = Harman Tilt, 2 = Punch Peak (60Hz), 3 = Deep Sub (40Hz), 4 = Custom
+    std::atomic<float> wooferEqGainDb{6.0f}; // Curve boost/cut (-18 dB to +18 dB)
+    std::atomic<float> wooferEqFreq{75.0f};  // Curve center freq (20 Hz to 200 Hz)
+    std::atomic<float> wooferEqQ{0.707f};   // Curve bandwidth / Q (0.2 to 4.0)
+
+    // Woofer Low-Pass Filter Cascade (Supports 12 dB, 24 dB, and 48 dB/octave)
+    dsp::BiquadFilter wooferLp1;
+    dsp::BiquadFilter wooferLp2;
+    dsp::BiquadFilter wooferLp3;
+    dsp::BiquadFilter wooferLp4;
+
+    // Woofer Curve EQ Filter (Harman Low-Shelf or Peaking Parametric)
+    dsp::BiquadFilter wooferEqFilter;
+
+    auto updateWooferFilters = [&]() {
+        float fc = crossoverFreq.load(std::memory_order_relaxed);
+        float q = wooferKneeQ.load(std::memory_order_relaxed);
+        auto lpCoeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::Lowpass, sampleRate, fc, q);
+        wooferLp1.setCoefficients(lpCoeffs);
+        wooferLp2.setCoefficients(lpCoeffs);
+        wooferLp3.setCoefficients(lpCoeffs);
+        wooferLp4.setCoefficients(lpCoeffs);
+
+        int profile = wooferCurveProfile.load(std::memory_order_relaxed);
+        float eqGain = wooferEqGainDb.load(std::memory_order_relaxed);
+        float eqF = wooferEqFreq.load(std::memory_order_relaxed);
+        float eqQ = wooferEqQ.load(std::memory_order_relaxed);
+
+        if (profile == 0 || std::abs(eqGain) < 0.05f) {
+            wooferEqFilter.reset();
+            dsp::BiquadCoefficients unity;
+            unity.b0 = 1.0f; unity.b1 = 0.0f; unity.b2 = 0.0f;
+            unity.a1 = 0.0f; unity.a2 = 0.0f;
+            wooferEqFilter.setCoefficients(unity);
+        } else {
+            dsp::FilterType ftype = (profile == 1) ? dsp::FilterType::LowShelf : dsp::FilterType::Peaking;
+            wooferEqFilter.setCoefficients(
+                dsp::BiquadCoefficients::makeFilter(ftype, sampleRate, eqF, eqQ, eqGain)
+            );
+        }
+    };
+    updateWooferFilters();
+
     // Subsonic Anti-Rumble Filter (24 dB/octave HPF cascade)
     dsp::BiquadFilter subsonicFilter1;
     dsp::BiquadFilter subsonicFilter2;
@@ -386,13 +432,28 @@ int main(int argc, char* argv[]) {
         crossoverR.processBlock(bufInR.data(), bufLowR.data(), bufHighR.data(), frames);
 
         // Acoustic mono bass sum without -6dB attenuation drop
-        // Full acoustic power + Anti-Rumble filter + phase control + sub-bass punch
+        // Full acoustic power + Woofer Curve Low-Pass (Slope & Knee Q) + Curve EQ + Anti-Rumble + phase control + sub-bass punch
+        const int slope = wooferSlopeOrder.load(std::memory_order_relaxed);
         for (uint32_t f = 0; f < frames; ++f) {
             float satL = bufHighL[f] * satGain;
             float satR = bufHighR[f] * satGain;
 
-            // Acoustic sum: 0.7071 * (LowL + LowR) for equal acoustic energy
-            float monoBass = 0.7071f * (bufLowL[f] + bufLowR[f]) * wooferGain;
+            // Acoustic sum: 0.7071 * (InL + InR) for equal acoustic energy
+            float monoBass = 0.7071f * (bufInL[f] + bufInR[f]) * wooferGain;
+
+            // Woofer Low-Pass Cascade Shaping (Slope & Knee Q)
+            if (active) {
+                monoBass = wooferLp1.processSample(monoBass);
+                if (slope >= 4) {
+                    monoBass = wooferLp2.processSample(monoBass);
+                }
+                if (slope >= 8) {
+                    monoBass = wooferLp4.processSample(wooferLp3.processSample(monoBass));
+                }
+            }
+
+            // Woofer Curve EQ Shaper (Harman Tilt or Parametric Peak)
+            monoBass = wooferEqFilter.processSample(monoBass);
 
             // Subsonic Anti-Rumble Filter: cuts off muddy infrasonic flapping (<30 Hz)
             if (enableRumbleFilter) {
@@ -580,6 +641,12 @@ int main(int argc, char* argv[]) {
                  << ",\"phaseInvert\":" << (phaseInvert.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"useTestTone\":" << (useTestTone.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"routingMode\":" << static_cast<int>(routingMode.load(std::memory_order_relaxed))
+                 << ",\"wooferSlopeOrder\":" << wooferSlopeOrder.load(std::memory_order_relaxed)
+                 << ",\"wooferKneeQ\":" << wooferKneeQ.load(std::memory_order_relaxed)
+                 << ",\"wooferCurveProfile\":" << wooferCurveProfile.load(std::memory_order_relaxed)
+                 << ",\"wooferEqGainDb\":" << wooferEqGainDb.load(std::memory_order_relaxed)
+                 << ",\"wooferEqFreq\":" << wooferEqFreq.load(std::memory_order_relaxed)
+                 << ",\"wooferEqQ\":" << wooferEqQ.load(std::memory_order_relaxed)
                  << ",\"meterIn\":" << meterIn.peakDb()
                  << ",\"meterAux1\":" << meterAux1.peakDb()
                  << ",\"meterAux2\":" << meterAux2.peakDb()
@@ -603,6 +670,66 @@ int main(int argc, char* argv[]) {
             if (!cXover.empty()) {
                 float f = std::clamp(std::stof(cXover), 30.0f, 400.0f);
                 crossoverFreq.store(f);
+                updateWooferFilters();
+            }
+
+            std::string cSlope = parseParam("wooferSlope");
+            if (!cSlope.empty()) {
+                int s = std::stoi(cSlope);
+                if (s == 2 || s == 4 || s == 8) {
+                    wooferSlopeOrder.store(s);
+                    updateWooferFilters();
+                }
+            }
+
+            std::string cKneeQ = parseParam("wooferKneeQ");
+            if (!cKneeQ.empty()) {
+                float q = std::clamp(std::stof(cKneeQ), 0.3f, 2.5f);
+                wooferKneeQ.store(q);
+                updateWooferFilters();
+            }
+
+            std::string cProfile = parseParam("wooferProfile");
+            if (!cProfile.empty()) {
+                int p = std::clamp(std::stoi(cProfile), 0, 4);
+                wooferCurveProfile.store(p);
+                if (p == 0) { // Flat
+                    wooferEqGainDb.store(0.0f);
+                } else if (p == 1) { // Harman Cinema Tilt
+                    wooferEqGainDb.store(6.0f);
+                    wooferEqFreq.store(75.0f);
+                    wooferEqQ.store(0.707f);
+                } else if (p == 2) { // Punch Slam
+                    wooferEqGainDb.store(8.0f);
+                    wooferEqFreq.store(60.0f);
+                    wooferEqQ.store(1.2f);
+                } else if (p == 3) { // Deep Sub 808
+                    wooferEqGainDb.store(9.0f);
+                    wooferEqFreq.store(42.0f);
+                    wooferEqQ.store(1.0f);
+                }
+                updateWooferFilters();
+            }
+
+            std::string cEqGain = parseParam("wooferEqGain");
+            if (!cEqGain.empty()) {
+                float g = std::clamp(std::stof(cEqGain), -18.0f, 18.0f);
+                wooferEqGainDb.store(g);
+                updateWooferFilters();
+            }
+
+            std::string cEqFreq = parseParam("wooferEqFreq");
+            if (!cEqFreq.empty()) {
+                float f = std::clamp(std::stof(cEqFreq), 20.0f, 200.0f);
+                wooferEqFreq.store(f);
+                updateWooferFilters();
+            }
+
+            std::string cEqQ = parseParam("wooferEqQ");
+            if (!cEqQ.empty()) {
+                float q = std::clamp(std::stof(cEqQ), 0.2f, 4.0f);
+                wooferEqQ.store(q);
+                updateWooferFilters();
             }
 
             std::string cWooferGain = parseParam("wooferGainDb");
@@ -623,7 +750,10 @@ int main(int argc, char* argv[]) {
             }
 
             if (!parseParam("toggleSlope").empty()) {
-                lrFourthOrder.store(!lrFourthOrder.load());
+                int s = wooferSlopeOrder.load();
+                s = (s == 2) ? 4 : (s == 4) ? 8 : 2;
+                wooferSlopeOrder.store(s);
+                updateWooferFilters();
             }
 
             if (!parseParam("togglePhase").empty()) {
@@ -663,6 +793,13 @@ int main(int argc, char* argv[]) {
                 updateBassPunch();
                 satelliteHpBypass.store(false);
                 crossoverFreq.store(100.0f);
+                wooferSlopeOrder.store(4);
+                wooferKneeQ.store(0.7071f);
+                wooferCurveProfile.store(1);
+                wooferEqGainDb.store(6.0f);
+                wooferEqFreq.store(75.0f);
+                wooferEqQ.store(0.707f);
+                updateWooferFilters();
                 antiRumbleActive.store(true);
                 antiRumbleFreq.store(30.0f);
                 updateSubsonicFilter();
@@ -868,9 +1005,39 @@ int main(int argc, char* argv[]) {
                 phaseInvert.store(inv);
                 statusMsg = inv ? "Subwoofer Phase: [INVERTED 180°] (Acoustic cancellation resolved)" : "Subwoofer Phase: [NORMAL 0°]";
             } else if (key == 'o' || key == 'O') {
-                bool o4 = !lrFourthOrder.load();
-                lrFourthOrder.store(o4);
-                statusMsg = o4 ? "Crossover Slope: [24 dB/oct Linkwitz-Riley 4th Order]" : "Crossover Slope: [12 dB/oct Linkwitz-Riley 2nd Order]";
+                int s = wooferSlopeOrder.load();
+                s = (s == 2) ? 4 : (s == 4) ? 8 : 2;
+                wooferSlopeOrder.store(s);
+                updateWooferFilters();
+                statusMsg = "Woofer Roll-Off Slope: [" + std::to_string(s * 6) + " dB/octave " +
+                            (s == 2 ? "Smooth 2nd Order" : s == 4 ? "Standard LR4" : "Brickwall 8th Order") + "]";
+            } else if (key == 'k' || key == 'K') {
+                float q = wooferKneeQ.load();
+                if (q < 0.6f) q = 0.7071f;
+                else if (q < 0.85f) q = 1.0f;
+                else if (q < 1.15f) q = 1.35f;
+                else q = 0.5f;
+                wooferKneeQ.store(q);
+                updateWooferFilters();
+                statusMsg = "Woofer Knee Resonance Q set to " + std::to_string(q).substr(0, 4) +
+                            (q >= 1.2f ? " [Max Slam Knee]" : q >= 0.9f ? " [Punchy Knee]" : q >= 0.6f ? " [Smooth Butterworth]" : " [Critically Damped]");
+            } else if (key == 'e' || key == 'E') {
+                int p = (wooferCurveProfile.load() + 1) % 4;
+                wooferCurveProfile.store(p);
+                if (p == 0) {
+                    wooferEqGainDb.store(0.0f);
+                    statusMsg = "Woofer Curve Profile: [STUDIO FLAT]";
+                } else if (p == 1) {
+                    wooferEqGainDb.store(6.0f); wooferEqFreq.store(75.0f); wooferEqQ.store(0.707f);
+                    statusMsg = "Woofer Curve Profile: [HARMAN CINEMA BASS TILT (+6 dB @ 75 Hz)]";
+                } else if (p == 2) {
+                    wooferEqGainDb.store(8.0f); wooferEqFreq.store(60.0f); wooferEqQ.store(1.2f);
+                    statusMsg = "Woofer Curve Profile: [PUNCH SLAM (+8 dB @ 60 Hz)]";
+                } else if (p == 3) {
+                    wooferEqGainDb.store(9.0f); wooferEqFreq.store(42.0f); wooferEqQ.store(1.0f);
+                    statusMsg = "Woofer Curve Profile: [DEEP SUB 808 (+9 dB @ 42 Hz)]";
+                }
+                updateWooferFilters();
             } else if (key == 'm' || key == 'M') {
                 bool m = !aux2Muted.load();
                 aux2Muted.store(m);
@@ -881,21 +1048,30 @@ int main(int argc, char* argv[]) {
                 updateBassPunch();
                 satelliteHpBypass.store(false);
                 crossoverFreq.store(100.0f);
+                wooferSlopeOrder.store(4);
+                wooferKneeQ.store(0.7071f);
+                wooferCurveProfile.store(1);
+                wooferEqGainDb.store(6.0f);
+                wooferEqFreq.store(75.0f);
+                wooferEqQ.store(0.707f);
+                updateWooferFilters();
                 antiRumbleActive.store(true);
                 antiRumbleFreq.store(30.0f);
                 updateSubsonicFilter();
                 phaseInvert.store(false);
                 aux2Muted.store(false);
-                statusMsg = "Defaults Restored: Dual Split (Satellites Highs Only, Woofer Bass Only, 100 Hz, +6 dB)";
+                statusMsg = "Defaults Restored: Dual Split (100 Hz, Satellites Highs Only, +6 dB, Harman Bass Curve)";
             } else if (key == '+' || key == '=') {
                 float f = crossoverFreq.load() + 5.0f;
                 if (f > 400.0f) f = 400.0f;
                 crossoverFreq.store(f);
+                updateWooferFilters();
                 statusMsg = "Crossover Cutoff set to " + std::to_string(static_cast<int>(f)) + " Hz";
             } else if (key == '-' || key == '_') {
                 float f = crossoverFreq.load() - 5.0f;
                 if (f < 30.0f) f = 30.0f;
                 crossoverFreq.store(f);
+                updateWooferFilters();
                 statusMsg = "Crossover Cutoff set to " + std::to_string(static_cast<int>(f)) + " Hz";
             } else if (key == 'c' || key == 'C') {
                 bool b = !crossoverActive.load();
@@ -929,17 +1105,27 @@ int main(int argc, char* argv[]) {
         float gLin = std::pow(10.0f, aux2GainDb.load() / 20.0f);
         int wooferPercent = aux2Muted.load() ? 0 : static_cast<int>(gLin * 100.0f);
         float curFc = crossoverFreq.load();
+        int curSlope = wooferSlopeOrder.load();
+        int curProf = wooferCurveProfile.load();
+        std::string profName = (curProf == 0) ? "STUDIO FLAT (Reference)" :
+                               (curProf == 1) ? "HARMAN CINEMA TILT (+6dB @ 75Hz)" :
+                               (curProf == 2) ? "PUNCH SLAM (+8dB @ 60Hz)" :
+                               (curProf == 3) ? "DEEP SUB 808 (+9dB @ 42Hz)" : "CUSTOM PARAMETRIC";
 
         std::cout << "Input Source         : " << (useTestTone.load() ? "[SYNTH DUAL-TONE: 50Hz Sub + 800Hz Highs]" : "[WINDOWS PC AUDIO INGEST]") << "\n";
         std::cout << "CROSSOVER FREQUENCY  : [" << std::fixed << std::setprecision(0) << curFc
-                  << " Hz] (" << (lrFourthOrder.load() ? "24 dB/oct Sharp LR4" : "12 dB/oct Smooth LR2") << ")"
+                  << " Hz] (" << (curSlope * 6) << " dB/oct " << (curSlope == 2 ? "Smooth LR2" : curSlope == 4 ? "Standard LR4" : "Brickwall LR8") << ")"
                   << "        <-- Adjust: [+] / [-] / [F] / [Left/Right]\n";
         std::cout << "SATELLITE HIGH-PASS  : ["
                   << (satelliteHpBypass.load() ? "BYPASSED (Full Range: Bass plays on satellites)" : "ACTIVE: NO BASS ON SATELLITES (Cutoff > " + std::to_string(static_cast<int>(curFc)) + " Hz)")
                   << "]  <-- Toggle: [H]\n";
-        std::cout << "WOOFER LOW-PASS      : ["
-                  << (crossoverActive.load() ? ("ACTIVE: BASS ONLY (Cutoff < " + std::to_string(static_cast<int>(curFc)) + " Hz)") : "BYPASSED")
-                  << "]  <-- Toggle: [C]\n";
+        std::cout << "WOOFER CURVE PROFILE : [" << profName << "]  <-- Cycle: [E]\n";
+        std::cout << "WOOFER ROLL-OFF SLOPE: [" << (curSlope * 6) << " dB/oct "
+                  << (curSlope == 2 ? "Smooth 2nd Order" : curSlope == 4 ? "Standard LR4" : "Brickwall 8th Order")
+                  << "]            <-- Cycle: [O]\n";
+        std::cout << "WOOFER KNEE Q (PEAK) : [Q = " << std::fixed << std::setprecision(2) << wooferKneeQ.load()
+                  << " (" << (wooferKneeQ.load() >= 1.2f ? "Max Slam Knee" : wooferKneeQ.load() >= 0.9f ? "Punchy Knee" : wooferKneeQ.load() >= 0.6f ? "Smooth" : "Critically Damped") << ")]"
+                  << "                 <-- Cycle: [K]\n";
         std::cout << "ANTI-RUMBLE FILTER   : ["
                   << (antiRumbleActive.load() ? ("ACTIVE: " + std::to_string(static_cast<int>(antiRumbleFreq.load())) + " Hz Subsonic (Tight & Punchy)") : "OFF / BYPASSED")
                   << "]  <-- Toggle: [U]\n";
@@ -975,6 +1161,9 @@ int main(int argc, char* argv[]) {
         std::cout << "  [+] / [Right]    : RAISE Crossover Cutoff Frequency (+5 Hz)\n";
         std::cout << "  [-] / [Left]     : LOWER Crossover Cutoff Frequency (-5 Hz)\n";
         std::cout << "  [F]              : TYPE exact Crossover Cutoff Frequency (e.g. 100 Hz)\n";
+        std::cout << "  [E]              : CYCLE Woofer Curve Profile (Harman Tilt -> Punch Slam -> Deep Sub -> Flat)\n";
+        std::cout << "  [O]              : CYCLE Woofer Roll-Off Slope (12 dB/oct -> 24 dB/oct -> 48 dB/oct)\n";
+        std::cout << "  [K]              : CYCLE Woofer Knee Resonance Q (Smooth 0.71 -> Punchy 1.0 -> Slam 1.35)\n";
         std::cout << "  [H]              : TOGGLE Satellite High-Pass (Default: ACTIVE - No bass on satellites)\n";
         std::cout << "  [W] / [Up]       : INCREASE Woofer Volume (+2 dB up to +30 dB)\n";
         std::cout << "  [S] / [Down]     : DECREASE Woofer Volume (-2 dB)\n";
@@ -982,7 +1171,6 @@ int main(int argc, char* argv[]) {
         std::cout << "  [U]              : TOGGLE Anti-Rumble Filter (30Hz Tight -> 25Hz -> 35Hz -> OFF)\n";
         std::cout << "  [B]              : Cycle Sub-Bass Punch Boost (Flat -> +6dB -> +12dB -> +18dB)\n";
         std::cout << "  [P]              : Invert Subwoofer Phase (0° vs 180° - fixes phase cancellation)\n";
-        std::cout << "  [O]              : Toggle Crossover Slope (24 dB/oct Sharp vs 12 dB/oct Smooth)\n";
         std::cout << "  [M]              : MUTE / UNMUTE Woofer Bass\n";
         std::cout << "  [R]              : RESET to Defaults (Dual Split, 100 Hz, Satellites Highs Only, +6 dB)\n";
         std::cout << "  [C]              : Toggle Crossover Active vs Full-Range Bypass\n";
