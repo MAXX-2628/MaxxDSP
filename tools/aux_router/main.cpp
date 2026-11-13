@@ -7,6 +7,7 @@
 #include "../../src/device/WasapiCaptureClient.hpp"
 #include "../../src/audio_core/RingBuffer.hpp"
 #include "../../src/dsp/Crossover.hpp"
+#include "../../src/dsp/BiquadFilter.hpp"
 #include "../../src/dsp/Limiter.hpp"
 #include "../../src/dsp/PeakRmsDetector.hpp"
 
@@ -107,7 +108,9 @@ int main(int argc, char* argv[]) {
     bool autostart = false;
     bool initialSynth = false;
     int runSeconds = 0;
-    int initialMode = 0; // 0 = 2.1 Mode (both play together), 1 = Split-Stereo, 2 = Dual-Hardware
+    int initialMode = 0; // 0 = 2.1 Mode, 1 = Split-Stereo, 2 = Dual-Hardware
+    float initialCrossover = 80.0f;
+    float initialWooferGain = 6.0f; // +6 dB default baseline for rich, full bass
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -116,6 +119,8 @@ int main(int argc, char* argv[]) {
             std::cout << "  --aux1 <1-N>           Select AUX 1 (Stereo Speakers) device index\n";
             std::cout << "  --aux2 <1-N>           Select AUX 2 (Subwoofer Bass Only) device index\n";
             std::cout << "  --mode <1|2|3>         1 = 2.1 Mode (Together), 2 = Split-Stereo, 3 = Dual-Hardware\n";
+            std::cout << "  --freq <Hz>            Initial crossover cutoff frequency (30 - 400 Hz)\n";
+            std::cout << "  --gain <dB>            Initial woofer bass volume gain (-40 to +30 dB)\n";
             std::cout << "  --no-switch-default    Do not change Windows default playback device\n";
             std::cout << "  --autostart            Start immediately without confirmation prompt\n";
             std::cout << "  --synth                Start in 50Hz+800Hz test tone synth mode\n";
@@ -130,6 +135,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--mode" && i + 1 < argc) {
             int m = std::stoi(argv[++i]);
             initialMode = (m >= 1 && m <= 3) ? (m - 1) : 0;
+        } else if (arg == "--freq" && i + 1 < argc) {
+            initialCrossover = std::stof(argv[++i]);
+        } else if (arg == "--gain" && i + 1 < argc) {
+            initialWooferGain = std::stof(argv[++i]);
         } else if (arg == "--no-switch-default") {
             autoSwitchDefault = false;
         } else if (arg == "--autostart") {
@@ -228,27 +237,40 @@ int main(int argc, char* argv[]) {
     }
 
     // DSP Parameters
-    std::atomic<float> crossoverFreq{80.0f}; // 80 Hz Linkwitz-Riley cutoff
+    std::atomic<float> crossoverFreq{std::clamp(initialCrossover, 30.0f, 400.0f)};
     std::atomic<bool> crossoverActive{true};
+    std::atomic<bool> lrFourthOrder{true}; // true = 24 dB/oct, false = 12 dB/oct
     std::atomic<bool> aux1Muted{false};
     std::atomic<bool> aux2Muted{false};
     std::atomic<float> aux1GainDb{0.0f}; // Satellites gain
-    std::atomic<float> aux2GainDb{0.0f}; // Woofer Bass gain trim
+    std::atomic<float> aux2GainDb{std::clamp(initialWooferGain, -40.0f, 30.0f)}; // Woofer Bass gain trim (-40 dB to +30 dB)
+    std::atomic<float> bassBoostDb{0.0f}; // 0 dB, +6 dB, +12 dB, +18 dB sub-bass punch
+    std::atomic<float> bassBoostFreq{60.0f}; // Sub-bass punch center frequency (Hz)
+    std::atomic<bool> phaseInvert{false}; // Subwoofer phase inversion (0° vs 180°)
     std::atomic<bool> useTestTone{initialSynth};
-    // routingMode:
-    // 0 = 2.1 Mode (Satellites + Woofer together on AUX 1 and Woofer on AUX 2)
-    // 1 = Split-Stereo Single Jack (Left = Satellites, Right = Woofer Bass)
-    // 2 = Dual-Hardware Mode (AUX 1 = Satellites Dev 1, AUX 2 = Woofer Dev 2)
-    // 3 = Solo Woofer (BASS ONLY)
-    // 4 = Solo Satellites (HIGHS ONLY)
     std::atomic<uint8_t> routingMode{static_cast<uint8_t>(initialMode)};
     std::atomic<uint64_t> totalInputFrames{0};
 
     // Filters & Limiters
     dsp::LinkwitzRileyCrossover crossoverL;
     dsp::LinkwitzRileyCrossover crossoverR;
-    crossoverL.configure(sampleRate, 80.0f, dsp::CrossoverOrder::FourthOrder);
-    crossoverR.configure(sampleRate, 80.0f, dsp::CrossoverOrder::FourthOrder);
+    crossoverL.configure(sampleRate, crossoverFreq.load(), dsp::CrossoverOrder::FourthOrder);
+    crossoverR.configure(sampleRate, crossoverFreq.load(), dsp::CrossoverOrder::FourthOrder);
+
+    // Parametric Sub-Bass Punch Filter
+    dsp::BiquadFilter bassPunchFilter;
+    auto updateBassPunch = [&]() {
+        float boost = bassBoostDb.load(std::memory_order_relaxed);
+        float freq = bassBoostFreq.load(std::memory_order_relaxed);
+        if (boost > 0.01f) {
+            bassPunchFilter.setCoefficients(
+                dsp::BiquadCoefficients::makeFilter(dsp::FilterType::LowShelf, sampleRate, freq, 0.707f, boost)
+            );
+        } else {
+            bassPunchFilter.reset();
+        }
+    };
+    updateBassPunch();
 
     dsp::PeakLimiter limiterAux1;
     dsp::PeakLimiter limiterAux2;
@@ -284,19 +306,24 @@ int main(int argc, char* argv[]) {
         const uint32_t frames = std::min(frameCount, static_cast<uint32_t>(MAX_BLOCK));
         const float xover = crossoverFreq.load(std::memory_order_relaxed);
         const bool active = crossoverActive.load(std::memory_order_relaxed);
+        const bool order4 = lrFourthOrder.load(std::memory_order_relaxed);
         const uint8_t mode = routingMode.load(std::memory_order_relaxed);
+        const bool invert = phaseInvert.load(std::memory_order_relaxed);
+        const float punchDb = bassBoostDb.load(std::memory_order_relaxed);
 
         const float satGain = aux1Muted.load(std::memory_order_relaxed) ? 0.0f :
             std::pow(10.0f, aux1GainDb.load(std::memory_order_relaxed) / 20.0f);
 
+        // Woofer gain: full dynamic range up to +30 dB
         const float wooferGain = aux2Muted.load(std::memory_order_relaxed) ? 0.0f :
             std::pow(10.0f, aux2GainDb.load(std::memory_order_relaxed) / 20.0f);
 
         meterIn.processBlock(inInterleaved, frames * 2);
         totalInputFrames.fetch_add(frames, std::memory_order_relaxed);
 
-        crossoverL.configure(sampleRate, xover, dsp::CrossoverOrder::FourthOrder);
-        crossoverR.configure(sampleRate, xover, dsp::CrossoverOrder::FourthOrder);
+        auto orderEnum = order4 ? dsp::CrossoverOrder::FourthOrder : dsp::CrossoverOrder::SecondOrder;
+        crossoverL.configure(sampleRate, xover, orderEnum);
+        crossoverR.configure(sampleRate, xover, orderEnum);
 
         // De-interleave
         for (uint32_t f = 0; f < frames; ++f) {
@@ -305,7 +332,6 @@ int main(int argc, char* argv[]) {
         }
 
         if (active) {
-            // Split audio via Linkwitz-Riley 4th order (24 dB/octave)
             crossoverL.processBlock(bufInL.data(), bufLowL.data(), bufHighL.data(), frames);
             crossoverR.processBlock(bufInR.data(), bufLowR.data(), bufHighR.data(), frames);
         } else {
@@ -316,11 +342,22 @@ int main(int argc, char* argv[]) {
             std::copy_n(bufInR.data(), frames, bufLowR.data());
         }
 
-        // Apply independent gains directly in real-time
+        // Acoustic mono bass sum without -6dB attenuation drop
+        // Full acoustic power + phase control + sub-bass punch
         for (uint32_t f = 0; f < frames; ++f) {
             float satL = bufHighL[f] * satGain;
             float satR = bufHighR[f] * satGain;
-            float monoBass = 0.5f * (bufLowL[f] + bufLowR[f]) * wooferGain;
+
+            // Acoustic sum: 0.7071 * (LowL + LowR) for equal acoustic energy
+            float monoBass = 0.7071f * (bufLowL[f] + bufLowR[f]) * wooferGain;
+
+            if (punchDb > 0.01f) {
+                monoBass = bassPunchFilter.processSample(monoBass);
+            }
+
+            if (invert) {
+                monoBass = -monoBass;
+            }
 
             bufSatInterleaved[f * 2 + 0] = satL;
             bufSatInterleaved[f * 2 + 1] = satR;
@@ -446,25 +483,25 @@ int main(int argc, char* argv[]) {
             if (key == 0 || key == 224) {
                 // Extended keys (Arrow keys)
                 int ext = _getch();
-                if (ext == 72) { // Up Arrow -> Increase Woofer Bass Gain
-                    float g = aux2GainDb.load() + 1.0f;
-                    if (g > 15.0f) g = 15.0f;
+                if (ext == 72) { // Up Arrow -> Increase Woofer Bass Gain (+2 dB)
+                    float g = aux2GainDb.load() + 2.0f;
+                    if (g > 30.0f) g = 30.0f;
                     aux2GainDb.store(g);
                     aux2Muted.store(false);
                     statusMsg = "Woofer Bass Volume: " + std::to_string(static_cast<int>(g)) + " dB";
-                } else if (ext == 80) { // Down Arrow -> Decrease Woofer Bass Gain
-                    float g = aux2GainDb.load() - 1.0f;
-                    if (g < -30.0f) g = -30.0f;
+                } else if (ext == 80) { // Down Arrow -> Decrease Woofer Bass Gain (-2 dB)
+                    float g = aux2GainDb.load() - 2.0f;
+                    if (g < -40.0f) g = -40.0f;
                     aux2GainDb.store(g);
                     statusMsg = "Woofer Bass Volume: " + std::to_string(static_cast<int>(g)) + " dB";
-                } else if (ext == 75) { // Left Arrow -> Lower Crossover Freq
+                } else if (ext == 75) { // Left Arrow -> Lower Crossover Freq (-5 Hz)
                     float f = crossoverFreq.load() - 5.0f;
-                    if (f < 40.0f) f = 40.0f;
+                    if (f < 30.0f) f = 30.0f;
                     crossoverFreq.store(f);
                     statusMsg = "Crossover frequency set to " + std::to_string(static_cast<int>(f)) + " Hz";
-                } else if (ext == 77) { // Right Arrow -> Raise Crossover Freq
+                } else if (ext == 77) { // Right Arrow -> Raise Crossover Freq (+5 Hz)
                     float f = crossoverFreq.load() + 5.0f;
-                    if (f > 250.0f) f = 250.0f;
+                    if (f > 400.0f) f = 400.0f;
                     crossoverFreq.store(f);
                     statusMsg = "Crossover frequency set to " + std::to_string(static_cast<int>(f)) + " Hz";
                 }
@@ -487,35 +524,74 @@ int main(int argc, char* argv[]) {
                 routingMode.store(4);
                 statusMsg = "Routing: [SOLO SATELLITES] (Hear Highs & Mids only > " + std::to_string(static_cast<int>(crossoverFreq.load())) + " Hz)";
             } else if (key == 'w' || key == 'W') {
-                float g = aux2GainDb.load() + 1.0f;
-                if (g > 15.0f) g = 15.0f;
+                float g = aux2GainDb.load() + 2.0f;
+                if (g > 30.0f) g = 30.0f;
                 aux2GainDb.store(g);
                 aux2Muted.store(false);
                 statusMsg = "Woofer Bass Volume: " + std::to_string(static_cast<int>(g)) + " dB";
             } else if (key == 's' || key == 'S') {
-                float g = aux2GainDb.load() - 1.0f;
-                if (g < -30.0f) g = -30.0f;
+                float g = aux2GainDb.load() - 2.0f;
+                if (g < -40.0f) g = -40.0f;
                 aux2GainDb.store(g);
                 statusMsg = "Woofer Bass Volume: " + std::to_string(static_cast<int>(g)) + " dB";
+            } else if (key == 'v' || key == 'V') {
+                std::cout << "\n\nEnter Woofer Gain in dB (-40 to +30): ";
+                float newGain = 0.0f;
+                if (std::cin >> newGain) {
+                    newGain = std::clamp(newGain, -40.0f, 30.0f);
+                    aux2GainDb.store(newGain);
+                    aux2Muted.store(false);
+                    statusMsg = "Woofer Bass Volume set to " + std::to_string(static_cast<int>(newGain)) + " dB";
+                }
+                std::cout << "\x1b[2J\x1b[H";
+            } else if (key == 'f' || key == 'F') {
+                std::cout << "\n\nEnter Crossover Frequency in Hz (30 to 400): ";
+                float newFreq = 0.0f;
+                if (std::cin >> newFreq) {
+                    newFreq = std::clamp(newFreq, 30.0f, 400.0f);
+                    crossoverFreq.store(newFreq);
+                    statusMsg = "Crossover frequency set to " + std::to_string(static_cast<int>(newFreq)) + " Hz";
+                }
+                std::cout << "\x1b[2J\x1b[H";
+            } else if (key == 'b' || key == 'B') {
+                // Cycle Sub-Bass Punch: 0dB -> +6dB -> +12dB -> +18dB -> 0dB
+                float cur = bassBoostDb.load();
+                if (cur < 5.0f) bassBoostDb.store(6.0f);
+                else if (cur < 11.0f) bassBoostDb.store(12.0f);
+                else if (cur < 17.0f) bassBoostDb.store(18.0f);
+                else bassBoostDb.store(0.0f);
+                updateBassPunch();
+                statusMsg = "Sub-Bass Punch Boost: +" + std::to_string(static_cast<int>(bassBoostDb.load())) + " dB @ 60 Hz";
+            } else if (key == 'p' || key == 'P') {
+                bool inv = !phaseInvert.load();
+                phaseInvert.store(inv);
+                statusMsg = inv ? "Subwoofer Phase: [INVERTED 180°] (Acoustic cancellation resolved)" : "Subwoofer Phase: [NORMAL 0°]";
+            } else if (key == 'o' || key == 'O') {
+                bool o4 = !lrFourthOrder.load();
+                lrFourthOrder.store(o4);
+                statusMsg = o4 ? "Crossover Slope: [24 dB/oct Linkwitz-Riley 4th Order]" : "Crossover Slope: [12 dB/oct Linkwitz-Riley 2nd Order]";
             } else if (key == 'm' || key == 'M') {
                 bool m = !aux2Muted.load();
                 aux2Muted.store(m);
                 statusMsg = m ? "Woofer Bass [MUTED]" : "Woofer Bass [UNMUTED]";
             } else if (key == 'r' || key == 'R') {
                 aux2GainDb.store(0.0f);
+                bassBoostDb.store(0.0f);
+                updateBassPunch();
+                phaseInvert.store(false);
                 aux2Muted.store(false);
-                statusMsg = "Woofer Bass Volume reset to 100% (0 dB)";
+                statusMsg = "Woofer Volume reset to 100% (0 dB Flat)";
             } else if (key == '+' || key == '=') {
                 float f = crossoverFreq.load() + 5.0f;
-                if (f > 250.0f) f = 250.0f;
+                if (f > 400.0f) f = 400.0f;
                 crossoverFreq.store(f);
                 statusMsg = "Crossover frequency set to " + std::to_string(static_cast<int>(f)) + " Hz";
             } else if (key == '-' || key == '_') {
                 float f = crossoverFreq.load() - 5.0f;
-                if (f < 40.0f) f = 40.0f;
+                if (f < 30.0f) f = 30.0f;
                 crossoverFreq.store(f);
                 statusMsg = "Crossover frequency set to " + std::to_string(static_cast<int>(f)) + " Hz";
-            } else if (key == 'b' || key == 'B') {
+            } else if (key == 'c' || key == 'C') {
                 bool b = !crossoverActive.load();
                 crossoverActive.store(b);
                 statusMsg = b ? "Crossover ACTIVE (Satellites = Highs, Woofer = Bass Only)" : "Crossover BYPASSED (Full Range)";
@@ -540,20 +616,27 @@ int main(int argc, char* argv[]) {
         else if (currMode == 3) modeDesc = "SOLO WOOFER (BASS ONLY)";
         else modeDesc = "SOLO SATELLITES (HIGHS ONLY)";
 
-        std::cout << "Routing Mode       : [" << modeDesc << "]\n";
-        std::wcout << L"AUX 1 (Main Output): [" << chosenAux1 << L"] " << allDevices[aux1RawIdx].friendlyName << L"\n";
-        std::wcout << L"AUX 2 (Sub Output) : [" << chosenAux2 << L"] " << allDevices[aux2RawIdx].friendlyName << L"\n\n";
+        std::cout << "Routing Mode         : [" << modeDesc << "]\n";
+        std::wcout << L"AUX 1 (Main Output)  : [" << chosenAux1 << L"] " << allDevices[aux1RawIdx].friendlyName << L"\n";
+        std::wcout << L"AUX 2 (Sub Output)   : [" << chosenAux2 << L"] " << allDevices[aux2RawIdx].friendlyName << L"\n\n";
 
         float gLin = std::pow(10.0f, aux2GainDb.load() / 20.0f);
         int wooferPercent = aux2Muted.load() ? 0 : static_cast<int>(gLin * 100.0f);
 
-        std::cout << "Input Source       : " << (useTestTone.load() ? "[SYNTH DUAL-TONE: 50Hz + 800Hz]" : "[WINDOWS PC AUDIO INGEST]") << "\n";
-        std::cout << "Crossover Cutoff   : " << std::fixed << std::setprecision(0) << crossoverFreq.load()
-                  << " Hz (Linkwitz-Riley 24 dB/octave) " << (crossoverActive.load() ? "[SPLIT ACTIVE]" : "[BYPASS]") << "\n";
-        std::cout << "WOOFER BASS VOLUME : [" << std::setw(3) << wooferPercent << "%] ("
-                  << std::fixed << std::setprecision(1) << aux2GainDb.load() << " dB) "
+        std::cout << "Input Source         : " << (useTestTone.load() ? "[SYNTH DUAL-TONE: 50Hz + 800Hz]" : "[WINDOWS PC AUDIO INGEST]") << "\n";
+        std::cout << "CROSSOVER FREQUENCY  : [" << std::fixed << std::setprecision(0) << crossoverFreq.load()
+                  << " Hz] (" << (lrFourthOrder.load() ? "24 dB/oct Sharp" : "12 dB/oct Smooth") << ") "
+                  << (crossoverActive.load() ? "[ACTIVE]" : "[BYPASS]")
+                  << "  <-- Adjust: [+] / [-] / [F] / [Arrows]\n";
+        std::cout << "WOOFER BASS VOLUME   : [" << std::setw(4) << wooferPercent << "%] ("
+                  << std::showpos << std::fixed << std::setprecision(1) << aux2GainDb.load() << std::noshowpos << " dB) "
                   << (aux2Muted.load() ? "[MUTED]" : "[ACTIVE]")
-                  << "  <-- Adjust with [W]/[S] or [Up]/[Down]!\n\n";
+                  << "        <-- Adjust: [W] / [S] / [V] / [Arrows]\n";
+        std::cout << "Sub-Bass Punch Boost : [+" << static_cast<int>(bassBoostDb.load()) << " dB @ 60 Hz] "
+                  << (bassBoostDb.load() > 0.01f ? "[BOOST ACTIVE]" : "[FLAT]")
+                  << "               <-- Cycle: [B]\n";
+        std::cout << "Woofer Phase Angle   : [" << (phaseInvert.load() ? "180° INVERTED (Acoustic Invert)" : "0° NORMAL") << "]"
+                  << "                  <-- Invert: [P]\n\n";
 
         // Live Meters
         float dbIn   = meterIn.peakDb();
@@ -561,28 +644,30 @@ int main(int argc, char* argv[]) {
         float dbAux2 = meterAux2.peakDb();
 
         std::cout << "--- REAL-TIME AUDIO STREAM METERS ---\n";
-        std::cout << "  INPUT: Windows Audio Ingest     ["
+        std::cout << "  INPUT: Windows Audio Ingest       ["
                   << makeVuBar(dbIn)   << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbIn   << " dBFS\n";
-        std::cout << "  AUX 1: Main (Speakers + Bass)   ["
+        std::cout << "  AUX 1: Main (Speakers + Bass)     ["
                   << makeVuBar(dbAux1) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux1 << " dBFS\n";
-        std::cout << "  AUX 2: Woofer (BASS ONLY)       ["
+        std::cout << "  AUX 2: Woofer (BASS ONLY)         ["
                   << makeVuBar(dbAux2) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux2 << " dBFS\n\n";
 
-        std::cout << "--- INSTANT LIVE CONTROLS ---\n";
-        std::cout << "  [1]            : 2.1 Mode (Satellites + Woofer together on your main speakers!)\n";
-        std::cout << "  [2]            : Split-Stereo Mode (Left = Satellites, Right = Woofer Bass)\n";
-        std::cout << "  [3]            : Dual-Hardware Mode (AUX 1 = Device 1, AUX 2 = Device 2)\n";
-        std::cout << "  [4]            : Solo Woofer (Hear BASS ONLY in your speakers!)\n";
-        std::cout << "  [5]            : Solo Satellites (Hear Highs & Mids only)\n";
-        std::cout << "  [W] / [Up]     : INCREASE Woofer Bass Volume (+1 dB)\n";
-        std::cout << "  [S] / [Down]   : DECREASE Woofer Bass Volume (-1 dB)\n";
-        std::cout << "  [M]            : MUTE / UNMUTE Woofer Bass\n";
-        std::cout << "  [R]            : RESET Woofer Bass Volume to 100% (0 dB)\n";
-        std::cout << "  [+] / [Right]  : Adjust Crossover Cutoff (" << static_cast<int>(crossoverFreq.load()) << " Hz)\n";
-        std::cout << "  [-] / [Left]   : Lower Crossover Cutoff\n";
-        std::cout << "  [B]            : Toggle Crossover Split (Active vs Full-Range Bypass)\n";
-        std::cout << "  [T]            : Toggle 50Hz + 800Hz Test Tone vs Windows PC Audio\n";
-        std::cout << "  [Q]            : Quit Router & Restore Windows Default Device\n\n";
+        std::cout << "--- INSTANT LIVE SHORTCUTS ---\n";
+        std::cout << "  [W] / [Up]       : INCREASE Woofer Volume (+2 dB up to +30 dB)\n";
+        std::cout << "  [S] / [Down]     : DECREASE Woofer Volume (-2 dB)\n";
+        std::cout << "  [V]              : TYPE exact Woofer Volume (e.g. +12 dB or +20 dB)\n";
+        std::cout << "  [+] / [Right]    : RAISE Crossover Cutoff Frequency (+5 Hz)\n";
+        std::cout << "  [-] / [Left]     : LOWER Crossover Cutoff Frequency (-5 Hz)\n";
+        std::cout << "  [F]              : TYPE exact Crossover Cutoff Frequency (e.g. 120 Hz)\n";
+        std::cout << "  [B]              : Cycle Sub-Bass Punch Boost (Flat -> +6dB -> +12dB -> +18dB)\n";
+        std::cout << "  [P]              : Invert Subwoofer Phase (0° vs 180° - fixes thin bass!)\n";
+        std::cout << "  [O]              : Toggle Crossover Slope (24 dB/oct Sharp vs 12 dB/oct Smooth)\n";
+        std::cout << "  [M]              : MUTE / UNMUTE Woofer Bass\n";
+        std::cout << "  [R]              : RESET Woofer to 0 dB Flat\n";
+        std::cout << "  [1] / [2] / [3]  : Switch 2.1 Mode / Split-Stereo / Dual-Hardware\n";
+        std::cout << "  [4] / [5]        : Solo Woofer (Bass Only) / Solo Satellites (Highs Only)\n";
+        std::cout << "  [C]              : Toggle Crossover Active vs Full-Range Bypass\n";
+        std::cout << "  [T]              : Toggle 50Hz + 800Hz Test Synth Tone\n";
+        std::cout << "  [Q]              : Quit Router & Restore Windows Default Device\n\n";
 
         std::cout << ">> " << statusMsg << std::string(30, ' ') << "\n";
 
