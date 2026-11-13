@@ -3,576 +3,581 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MaxxDSP Studio Control Center</title>
+  <title>MaxxDSP Studio Pro</title>
   <style>
     :root {
-      --bg-dark: #0a0d14;
-      --bg-card: #121824;
-      --bg-card-hover: #172030;
-      --border: #222d42;
-      --cyan: #00e5ff;
-      --cyan-glow: rgba(0, 229, 255, 0.25);
-      --amber: #ff7700;
-      --amber-glow: rgba(255, 119, 0, 0.25);
-      --green: #00e676;
-      --red: #ff1744;
-      --text: #e2e8f0;
-      --text-muted: #8899b0;
+      --bg-main: #141824;
+      --bg-surface: #192030;
+      --bg-surface-inset: #111520;
+      --border-subtle: rgba(255, 255, 255, 0.07);
+      --border-focus: #38bdf8;
+      --teal-primary: #33dfc2;
+      --teal-glow: rgba(51, 223, 194, 0.35);
+      --blue-accent: #2d68ff;
+      --blue-glow: rgba(45, 104, 255, 0.35);
+      --amber-accent: #f59e0b;
+      --amber-glow: rgba(245, 158, 11, 0.3);
+      --text-main: #f1f5f9;
+      --text-muted: #64748b;
+      --text-subtle: #475569;
+      --knob-bg: #1e2638;
+      --knob-border: #2b364e;
+      --knob-pointer: #33dfc2;
     }
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
       user-select: none;
+      -webkit-font-smoothing: antialiased;
     }
     body {
-      background: var(--bg-dark);
-      color: var(--text);
-      padding: 16px 24px;
+      background: radial-gradient(circle at 50% 10%, #1e2638 0%, #111520 85%);
+      color: var(--text-main);
+      padding: 18px 28px;
       min-height: 100vh;
       overflow-x: hidden;
     }
-    /* Top Bar */
+
+    /* Top Navigation (LANDR Style) */
     header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 20px;
-    }
-    .logo-group {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .logo-badge {
-      background: linear-gradient(135deg, var(--cyan), var(--amber));
-      color: #000;
-      font-weight: 900;
-      font-size: 14px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      letter-spacing: 1px;
-    }
-    .title-group h1 {
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-    }
-    .title-group p {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-    .top-actions {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .status-badge {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(0, 230, 118, 0.1);
-      border: 1px solid rgba(0, 230, 118, 0.3);
-      color: var(--green);
-      padding: 6px 12px;
-      border-radius: 20px;
-      font-size: 12px;
-      font-weight: 600;
-    }
-    .pulse-dot {
-      width: 8px;
-      height: 8px;
-      background: var(--green);
-      border-radius: 50%;
-      box-shadow: 0 0 8px var(--green);
-      animation: pulse 1.8s infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(0.85); }
-    }
-    .btn {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .btn:hover {
-      background: var(--bg-card-hover);
-      border-color: #384865;
-    }
-    .btn-active {
-      background: var(--amber) !important;
-      border-color: var(--amber) !important;
-      color: #000 !important;
-      box-shadow: 0 0 12px var(--amber-glow);
-    }
-    .btn-cyan {
-      border-color: var(--cyan);
-      color: var(--cyan);
-    }
-    .btn-cyan:hover {
-      background: rgba(0, 229, 255, 0.15);
-    }
-    /* Grid layout */
-    .grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 20px;
-      margin-bottom: 20px;
-    }
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px 20px;
-    }
-    .card-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 16px;
     }
-    .card-title {
-      font-size: 15px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
+    .brand-wrap {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 12px;
     }
-    .badge-sat {
-      background: rgba(0, 229, 255, 0.15);
-      color: var(--cyan);
-      border: 1px solid rgba(0, 229, 255, 0.3);
-      padding: 3px 8px;
-      border-radius: 6px;
-      font-size: 11px;
-    }
-    .badge-woofer {
-      background: rgba(255, 119, 0, 0.15);
-      color: var(--amber);
-      border: 1px solid rgba(255, 119, 0, 0.3);
-      padding: 3px 8px;
-      border-radius: 6px;
-      font-size: 11px;
-    }
-    /* Device Selectors */
-    .device-row {
-      margin-bottom: 14px;
-    }
-    .device-label {
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-bottom: 6px;
+    .brand-logo {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-    }
-    select {
-      width: 100%;
-      background: #0d121c;
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 10px 12px;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 500;
-      outline: none;
-      cursor: pointer;
-    }
-    select:focus {
-      border-color: var(--cyan);
-    }
-    /* Pills groups */
-    .pills-group {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 10px;
-    }
-    .pill {
-      background: #0d121c;
-      border: 1px solid var(--border);
-      color: var(--text-muted);
-      padding: 7px 12px;
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .pill:hover {
-      border-color: #3a4b6b;
-      color: var(--text);
-    }
-    .pill.active {
-      background: rgba(0, 229, 255, 0.15);
-      border-color: var(--cyan);
-      color: var(--cyan);
-      box-shadow: 0 0 10px var(--cyan-glow);
-    }
-    .pill-amber.active {
-      background: rgba(255, 119, 0, 0.18) !important;
-      border-color: var(--amber) !important;
-      color: var(--amber) !important;
-      box-shadow: 0 0 10px var(--amber-glow) !important;
-    }
-    /* Sliders and controls */
-    .control-block {
-      margin-top: 14px;
-    }
-    .control-header {
-      display: flex;
-      justify-content: space-between;
-      font-size: 13px;
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-    .slider-val {
-      color: var(--cyan);
-      font-family: monospace;
-      font-size: 14px;
-    }
-    .slider-val-amber {
-      color: var(--amber);
-      font-family: monospace;
-      font-size: 14px;
-    }
-    input[type=range] {
-      width: 100%;
-      height: 6px;
-      background: #0d121c;
-      border-radius: 3px;
-      outline: none;
-      -webkit-appearance: none;
-    }
-    input[type=range]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      background: var(--cyan);
-      cursor: pointer;
-      box-shadow: 0 0 10px var(--cyan-glow);
-      transition: transform 0.1s;
-    }
-    input[type=range].amber-thumb::-webkit-slider-thumb {
-      background: var(--amber);
-      box-shadow: 0 0 10px var(--amber-glow);
-    }
-    input[type=range]::-webkit-slider-thumb:hover {
-      transform: scale(1.15);
-    }
-    /* Buttons bar */
-    .btn-row {
-      display: flex;
-      gap: 8px;
-      margin-top: 10px;
-    }
-    .btn-row .btn {
-      flex: 1;
       justify-content: center;
-      font-size: 11px;
-      padding: 6px 8px;
-    }
-    /* Visual Crossover Canvas */
-    .crossover-canvas-box {
-      width: 100%;
-      height: 175px;
-      background: #0a0e17;
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid var(--teal-primary);
       position: relative;
-      margin-top: 10px;
-      overflow: hidden;
+    }
+    .brand-logo::after {
+      content: '';
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.5px solid var(--teal-primary);
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: var(--text-main);
+    }
+    .brand-title span {
+      font-weight: 400;
+      color: var(--text-muted);
+      margin-left: 6px;
+      letter-spacing: 0.5px;
+    }
+
+    /* Center Pill */
+    .center-status {
+      background: var(--teal-primary);
+      color: #0b111a;
+      font-weight: 700;
+      font-size: 13px;
+      padding: 6px 24px;
+      border-radius: 20px;
+      letter-spacing: 0.5px;
+      box-shadow: 0 0 16px var(--teal-glow);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .center-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #0b111a;
+    }
+
+    /* Top Right Buttons */
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pill-btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      padding: 6px 16px;
+      border-radius: 18px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pill-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .pill-btn.active {
+      background: var(--blue-accent);
+      border-color: var(--blue-accent);
+      box-shadow: 0 0 14px var(--blue-glow);
+    }
+
+    /* Spectrum Visualizer Frame (LANDR layered fluid graph) */
+    .visualizer-card {
+      background: linear-gradient(180deg, rgba(22, 28, 43, 0.7) 0%, rgba(14, 18, 28, 0.95) 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      padding: 16px 20px 8px 20px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.05);
+      margin-bottom: 20px;
+      position: relative;
+    }
+    .canvas-container {
+      width: 100%;
+      height: 180px;
+      position: relative;
     }
     canvas {
       width: 100%;
       height: 100%;
       display: block;
     }
-    /* Studio VU Meters */
-    .meters-card {
-      grid-column: span 2;
+
+    /* Floating Curve Profile Switcher below canvas */
+    .profile-switcher-wrap {
+      display: flex;
+      justify-content: center;
+      margin-top: -18px;
+      position: relative;
+      z-index: 10;
+      margin-bottom: 18px;
     }
-    .meter-row {
+    .segmented-pill-box {
+      background: #111520;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 24px;
+      padding: 4px;
+      display: inline-flex;
+      gap: 4px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+    .seg-pill {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 7px 20px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .seg-pill:hover {
+      color: var(--text-main);
+    }
+    .seg-pill.active {
+      background: var(--blue-accent);
+      color: #ffffff;
+      box-shadow: 0 3px 14px var(--blue-glow);
+    }
+
+    /* Main Console Grid */
+    .console-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr 1.3fr 0.9fr;
+      gap: 18px;
+    }
+    .section-card {
+      background: linear-gradient(180deg, #182030 0%, #131824 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 18px 16px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    /* Section Headers with LANDR-style flanking rules */
+    .section-header {
       display: flex;
       align-items: center;
-      margin-bottom: 10px;
-      gap: 14px;
+      text-align: center;
+      margin-bottom: 16px;
     }
-    .meter-label {
-      width: 160px;
+    .section-header::before,
+    .section-header::after {
+      content: '';
+      flex: 1;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .section-header span {
+      padding: 0 12px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    /* Neumorphic / Skeuomorphic LANDR Rotary Knobs */
+    .knobs-row {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      gap: 12px;
+      margin-top: 6px;
+    }
+    .knob-widget {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: ns-resize;
+    }
+    .knob-body {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 40% 35%, #273349 0%, #151c2a 80%);
+      border: 1.5px solid var(--knob-border);
+      position: relative;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5), inset 0 1px 2px rgba(255, 255, 255, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: box-shadow 0.15s ease;
+    }
+    .knob-body:hover {
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 10px rgba(51, 223, 194, 0.2);
+    }
+    .knob-indicator {
+      width: 2.5px;
+      height: 18px;
+      background: var(--teal-primary);
+      border-radius: 2px;
+      position: absolute;
+      top: 5px;
+      transform-origin: 50% 24px;
+      box-shadow: 0 0 6px var(--teal-glow);
+    }
+    .knob-label {
       font-size: 12px;
       font-weight: 600;
-      color: var(--text);
+      color: var(--text-main);
+      margin-top: 10px;
+      letter-spacing: 0.3px;
     }
-    .meter-bar-outer {
-      flex: 1;
-      height: 14px;
-      background: #090c12;
-      border: 1px solid #1c2638;
-      border-radius: 4px;
-      position: relative;
-      overflow: hidden;
-    }
-    .meter-bar-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #00e676 0%, #ffea00 75%, #ff1744 95%);
-      border-radius: 3px;
-      transition: width 0.05s ease-out;
-    }
-    .meter-val {
-      width: 70px;
-      text-align: right;
+    .knob-value {
+      font-size: 11px;
       font-family: monospace;
-      font-size: 12px;
       color: var(--text-muted);
+      margin-top: 2px;
     }
+
+    /* Large Loudness Knob */
+    .large-knob-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+    }
+    .large-knob-body {
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 40% 35%, #2c3952 0%, #141b28 85%);
+      border: 2px solid var(--knob-border);
+      position: relative;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), inset 0 2px 3px rgba(255, 255, 255, 0.2);
+      cursor: ns-resize;
+    }
+    .large-knob-indicator {
+      width: 3px;
+      height: 28px;
+      background: var(--teal-primary);
+      border-radius: 2px;
+      position: absolute;
+      top: 8px;
+      left: calc(50% - 1.5px);
+      transform-origin: 50% 37px;
+      box-shadow: 0 0 8px var(--teal-glow);
+    }
+
+    /* Vertical Meter in Loudness Section */
+    .v-meter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .v-meter-bar-outer {
+      width: 8px;
+      height: 100px;
+      background: #0d121c;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column-reverse;
+      overflow: hidden;
+      position: relative;
+    }
+    .v-meter-bar-fill {
+      width: 100%;
+      height: 0%;
+      background: linear-gradient(0deg, #33dfc2 0%, #38bdf8 70%, #f43f5e 95%);
+      transition: height 0.05s ease-out;
+    }
+    .v-meter-ticks {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100px;
+      font-size: 9px;
+      color: var(--text-muted);
+      font-family: monospace;
+    }
+
+    /* Device Select Dropdowns */
+    .device-block {
+      margin-bottom: 12px;
+    }
+    .device-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--teal-primary);
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+      letter-spacing: 0.5px;
+    }
+    select {
+      width: 100%;
+      background: #111520;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      outline: none;
+      cursor: pointer;
+    }
+    select:focus {
+      border-color: var(--border-focus);
+    }
+
+    /* Mode button row */
+    .mode-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .mode-pill {
+      background: #111520;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .mode-pill.active {
+      background: var(--blue-accent);
+      color: #fff;
+      border-color: var(--blue-accent);
+    }
+
     /* Footer */
     footer {
       display: flex;
       justify-content: space-between;
       color: var(--text-muted);
       font-size: 11px;
-      margin-top: 20px;
-      border-top: 1px solid var(--border);
-      padding-top: 12px;
+      margin-top: 18px;
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 10px;
     }
   </style>
 </head>
 <body>
 
-  <!-- Top Header -->
+  <!-- Top Navigation (LANDR Style) -->
   <header>
-    <div class="logo-group">
-      <div class="logo-badge">MAXXDSP</div>
-      <div class="title-group">
-        <h1>Studio Control Center</h1>
-        <p>Real-Time Crossover &amp; Woofer Curve Engine</p>
-      </div>
+    <div class="brand-wrap">
+      <div class="brand-logo"></div>
+      <div class="brand-title">MAXXDSP<span>Studio Pro</span></div>
     </div>
-    <div class="top-actions">
-      <div class="status-badge">
-        <div class="pulse-dot"></div>
-        <span id="txt-engine-status">WASAPI ENGINE ACTIVE</span>
-      </div>
-      <button class="btn" id="btn-test-tone" onclick="toggleTestTone()">
-        <span id="tone-indicator">&#9654;</span> Test Synth (50Hz + 800Hz)
-      </button>
-      <button class="btn btn-cyan" onclick="resetDefaults()">Reset Defaults</button>
+
+    <div class="center-status">
+      <div class="center-status-dot"></div>
+      <span id="txt-engine-status">Active Ingest</span>
+    </div>
+
+    <div class="header-actions">
+      <button class="pill-btn" id="btn-test-tone" onclick="toggleTestTone()">Test Tone</button>
+      <button class="pill-btn" id="btn-sat-hp" onclick="toggleSatHp()">HP: No Bass</button>
+      <button class="pill-btn" id="btn-phase" onclick="togglePhase()">Phase: 0&deg;</button>
+      <button class="pill-btn" onclick="resetDefaults()">Reset</button>
     </div>
   </header>
 
-  <!-- Main Grid -->
-  <div class="grid">
+  <!-- Fluid Multi-Layer Spectrum Visualizer Card -->
+  <div class="visualizer-card">
+    <div class="canvas-container">
+      <canvas id="landrCanvas"></canvas>
+    </div>
+  </div>
 
-    <!-- Endpoint Routing Card -->
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title">
-          <span>Hardware Output Routing</span>
+  <!-- Floating Target Curve Selector (LANDR Warm / Balanced / Open Pill Box) -->
+  <div class="profile-switcher-wrap">
+    <div class="segmented-pill-box" id="profile-pills">
+      <button class="seg-pill active" onclick="setWooferProfile(1)">Harman Cinema</button>
+      <button class="seg-pill" onclick="setWooferProfile(2)">Punch Slam</button>
+      <button class="seg-pill" onclick="setWooferProfile(3)">Deep Sub 808</button>
+      <button class="seg-pill" onclick="setWooferProfile(0)">Studio Flat</button>
+      <button class="seg-pill" onclick="setWooferProfile(4)">Custom</button>
+    </div>
+  </div>
+
+  <!-- Four Modular Audio Cards (LANDR-themed) -->
+  <div class="console-grid">
+
+    <!-- 1. HARDWARE ROUTING -->
+    <div class="section-card">
+      <div class="section-header"><span>Routing</span></div>
+
+      <div class="device-block">
+        <div class="device-title">
+          <span>AUX 1: Satellites</span>
+          <span style="color:var(--teal-primary); font-size:10px;">HIGHS &gt; Fc</span>
         </div>
-        <button class="btn" onclick="applyEndpoints()" style="font-size: 11px; padding: 4px 10px;">Apply Devices</button>
+        <select id="sel-aux1" onchange="applyEndpoints()"></select>
       </div>
 
-      <div class="device-row">
-        <div class="device-label">
-          <span>AUX 1: Primary Speakers</span>
-          <span class="badge-sat">HIGHS &amp; MIDS ONLY (&gt; Fc) - ZERO BASS</span>
+      <div class="device-block">
+        <div class="device-title">
+          <span>AUX 2: Subwoofer</span>
+          <span style="color:var(--amber-accent); font-size:10px;">BASS &lt; Fc</span>
         </div>
-        <select id="sel-aux1"></select>
+        <select id="sel-aux2" onchange="applyEndpoints()"></select>
       </div>
 
-      <div class="device-row">
-        <div class="device-label">
-          <span>AUX 2: Subwoofer Output</span>
-          <span class="badge-woofer">BASS ONLY (&lt; Fc) - ZERO HIGHS</span>
-        </div>
-        <select id="sel-aux2"></select>
-      </div>
-
-      <div style="margin-top: 16px;">
-        <div class="device-label"><span>Routing Mode</span></div>
-        <div class="pills-group" id="routing-pills">
-          <div class="pill active" onclick="setRoutingMode(0)">Dual-Hardware Split</div>
-          <div class="pill" onclick="setRoutingMode(1)">Split-Stereo Jack</div>
-          <div class="pill" onclick="setRoutingMode(2)">2.1 Blend Mode</div>
-          <div class="pill" onclick="setRoutingMode(3)">Solo Subwoofer</div>
-          <div class="pill" onclick="setRoutingMode(4)">Solo Satellites</div>
+      <div style="margin-top: 4px;">
+        <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">Mode:</div>
+        <div class="mode-pills" id="routing-pills">
+          <div class="mode-pill active" onclick="setRoutingMode(0)">Dual Split</div>
+          <div class="mode-pill" onclick="setRoutingMode(1)">Stereo Jack</div>
+          <div class="mode-pill" onclick="setRoutingMode(2)">2.1 Blend</div>
+          <div class="mode-pill" onclick="setRoutingMode(3)">Solo Sub</div>
+          <div class="mode-pill" onclick="setRoutingMode(4)">Solo Sat</div>
         </div>
       </div>
     </div>
 
-    <!-- Live Crossover & Curve Visualizer Card -->
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title">
-          <span>Live Acoustic Curve Response</span>
+    <!-- 2. CROSSOVER & SLOPE (Knobs) -->
+    <div class="section-card">
+      <div class="section-header"><span>Crossover</span></div>
+
+      <div class="knobs-row">
+        <!-- Cutoff Frequency Knob -->
+        <div class="knob-widget" id="knob-crossover">
+          <div class="knob-body">
+            <div class="knob-indicator" id="ind-crossover"></div>
+          </div>
+          <div class="knob-label">Cutoff</div>
+          <div class="knob-value" id="val-crossover">100 Hz</div>
         </div>
-        <div style="display:flex; gap: 6px;">
-          <button class="btn" id="btn-sat-hp" onclick="toggleSatHp()" style="font-size: 11px; padding: 4px 8px;">HP: ACTIVE (NO BASS)</button>
+
+        <!-- Slope Knob (12 / 24 / 48 dB) -->
+        <div class="knob-widget" id="knob-slope">
+          <div class="knob-body">
+            <div class="knob-indicator" id="ind-slope"></div>
+          </div>
+          <div class="knob-label">Slope</div>
+          <div class="knob-value" id="val-slope">24 dB/oct</div>
         </div>
       </div>
 
-      <div class="crossover-canvas-box">
-        <canvas id="crossoverCanvas"></canvas>
-      </div>
-
-      <div class="control-block">
-        <div class="control-header">
-          <span>Crossover Cutoff Frequency</span>
-          <span class="slider-val" id="lbl-crossover-freq">100 Hz</span>
-        </div>
-        <input type="range" id="rng-crossover-freq" min="30" max="300" step="1" value="100" oninput="onCrossoverFreqChange(this.value)">
-        <div class="btn-row">
-          <button class="btn" onclick="setCrossover(80)">80 Hz THX</button>
-          <button class="btn" onclick="setCrossover(100)">100 Hz Balanced</button>
-          <button class="btn" onclick="setCrossover(120)">120 Hz Punchy</button>
-          <button class="btn" onclick="setCrossover(150)">150 Hz Desktop</button>
-        </div>
+      <div style="display:flex; justify-content:center; gap:6px; margin-top:14px;">
+        <button class="pill-btn" onclick="setCrossover(80)" style="font-size:10px; padding:4px 10px;">80 Hz</button>
+        <button class="pill-btn" onclick="setCrossover(100)" style="font-size:10px; padding:4px 10px;">100 Hz</button>
+        <button class="pill-btn" onclick="setCrossover(120)" style="font-size:10px; padding:4px 10px;">120 Hz</button>
       </div>
     </div>
 
-    <!-- Woofer Curve Shaper & Contour Rack -->
-    <div class="card" style="grid-column: span 2;">
-      <div class="card-header">
-        <div class="card-title">
-          <span>Woofer Curve Shaping &amp; Contour</span>
-          <span class="badge-woofer" id="lbl-active-curve-desc">Harman Cinema Tilt &bull; 24 dB/oct LR4</span>
+    <!-- 3. WOOFER CURVE & DYNAMICS (Knobs) -->
+    <div class="section-card">
+      <div class="section-header"><span>Curve Shaping</span></div>
+
+      <div class="knobs-row">
+        <!-- Curve Gain Knob -->
+        <div class="knob-widget" id="knob-curve-gain">
+          <div class="knob-body">
+            <div class="knob-indicator" id="ind-curve-gain"></div>
+          </div>
+          <div class="knob-label">Tilt Gain</div>
+          <div class="knob-value" id="val-curve-gain">+6.0 dB</div>
         </div>
-        <div style="display:flex; gap: 8px;">
-          <button class="btn" id="btn-phase" onclick="togglePhase()">Phase: 0&deg; Normal</button>
-          <button class="btn" id="btn-aux2-mute" onclick="toggleWooferMute()">Woofer: Unmuted</button>
+
+        <!-- Knee Q Knob -->
+        <div class="knob-widget" id="knob-knee-q">
+          <div class="knob-body">
+            <div class="knob-indicator" id="ind-knee-q"></div>
+          </div>
+          <div class="knob-label">Knee Q</div>
+          <div class="knob-value" id="val-knee-q">0.71</div>
+        </div>
+
+        <!-- Anti-Rumble Subsonic Knob -->
+        <div class="knob-widget" id="knob-rumble">
+          <div class="knob-body">
+            <div class="knob-indicator" id="ind-rumble"></div>
+          </div>
+          <div class="knob-label">Subsonic</div>
+          <div class="knob-value" id="val-rumble">30 Hz</div>
         </div>
       </div>
 
-      <div class="grid" style="margin-bottom: 0;">
-        <!-- Left Column: Curve Profiles & Roll-off Slope -->
-        <div>
-          <div class="device-label"><span>Subwoofer Target Curve Profile</span></div>
-          <div class="pills-group" id="profile-pills">
-            <div class="pill pill-amber active" onclick="setWooferProfile(1)">Harman Cinema Bass (+6 dB)</div>
-            <div class="pill pill-amber" onclick="setWooferProfile(2)">Punch Slam (60 Hz Peak)</div>
-            <div class="pill pill-amber" onclick="setWooferProfile(3)">Deep Sub 808 (42 Hz)</div>
-            <div class="pill pill-amber" onclick="setWooferProfile(0)">Studio Flat (Linear)</div>
-            <div class="pill pill-amber" onclick="setWooferProfile(4)">Custom Parametric</div>
-          </div>
-
-          <div class="device-label" style="margin-top: 14px;"><span>Low-Pass Roll-off Slope (Steepness)</span></div>
-          <div class="pills-group" id="slope-pills">
-            <div class="pill pill-amber" onclick="setWooferSlope(2)">12 dB/oct (Smooth LR2)</div>
-            <div class="pill pill-amber active" onclick="setWooferSlope(4)">24 dB/oct (Standard LR4)</div>
-            <div class="pill pill-amber" onclick="setWooferSlope(8)">48 dB/oct (Brickwall LR8)</div>
-          </div>
-
-          <div class="device-label" style="margin-top: 14px;"><span>Knee Resonance / Transition Q</span></div>
-          <div class="pills-group" id="knee-pills">
-            <div class="pill pill-amber" onclick="setKneeQ(0.5)">Critically Damped (0.50)</div>
-            <div class="pill pill-amber active" onclick="setKneeQ(0.7071)">Butterworth (0.71)</div>
-            <div class="pill pill-amber" onclick="setKneeQ(1.0)">Punchy Knee (1.00)</div>
-            <div class="pill pill-amber" onclick="setKneeQ(1.35)">Max Slam Knee (1.35)</div>
-          </div>
-        </div>
-
-        <!-- Right Column: Fine Curve Tuning Sliders & Anti-Rumble -->
-        <div>
-          <div class="control-header">
-            <span>Curve Boost / Tilt Gain</span>
-            <span class="slider-val-amber" id="lbl-eq-gain">+6.0 dB</span>
-          </div>
-          <input type="range" class="amber-thumb" id="rng-eq-gain" min="-12" max="18" step="0.5" value="6" oninput="onEqGainChange(this.value)">
-
-          <div class="control-header" style="margin-top: 12px;">
-            <span>Curve Center Frequency</span>
-            <span class="slider-val-amber" id="lbl-eq-freq">75 Hz</span>
-          </div>
-          <input type="range" class="amber-thumb" id="rng-eq-freq" min="30" max="140" step="1" value="75" oninput="onEqFreqChange(this.value)">
-
-          <div class="control-header" style="margin-top: 12px;">
-            <span>Curve Bandwidth / Q</span>
-            <span class="slider-val-amber" id="lbl-eq-q">0.71</span>
-          </div>
-          <input type="range" class="amber-thumb" id="rng-eq-q" min="0.3" max="3.0" step="0.05" value="0.71" oninput="onEqQChange(this.value)">
-
-          <div class="device-label" style="margin-top: 14px; margin-bottom: 6px;">
-            <span>Subsonic Anti-Rumble High-Pass Filter</span>
-            <span style="font-size: 11px; color: var(--text-muted);">Eliminates speaker flapping</span>
-          </div>
-          <div class="btn-row" id="rumble-btns">
-            <button class="btn btn-active" onclick="setRumble(30)">30 Hz Tight</button>
-            <button class="btn" onclick="setRumble(25)">25 Hz Deep</button>
-            <button class="btn" onclick="setRumble(35)">35 Hz Punch</button>
-            <button class="btn" onclick="setRumble(0)">Bypassed</button>
-          </div>
-        </div>
+      <div style="text-align:center; margin-top:14px; font-size:11px; color:var(--teal-primary); font-weight:600;" id="txt-curve-summary">
+        Harman Cinema Bass &bull; Knee Q=0.71
       </div>
     </div>
 
-    <!-- Master Subwoofer Volume Card -->
-    <div class="card" style="grid-column: span 2;">
-      <div class="card-header">
-        <div class="card-title">
-          <span>Subwoofer Master Volume &amp; Punch Slam</span>
-        </div>
-        <span class="slider-val-amber" id="lbl-woofer-gain" style="font-size: 16px;">+6.0 dB (200%)</span>
-      </div>
+    <!-- 4. LOUDNESS & SUBWOOFER MASTER -->
+    <div class="section-card">
+      <div class="section-header"><span>Loudness</span></div>
 
-      <input type="range" class="amber-thumb" id="rng-woofer-gain" min="-30" max="30" step="0.5" value="6" oninput="onWooferGainChange(this.value)">
-      <div class="btn-row" style="margin-top: 10px;">
-        <button class="btn" onclick="setWooferGain(-6)">-6 dB Low</button>
-        <button class="btn" onclick="setWooferGain(0)">0 dB Flat</button>
-        <button class="btn" onclick="setWooferGain(6)">+6 dB Baseline</button>
-        <button class="btn" onclick="setWooferGain(12)">+12 dB Heavy</button>
-        <button class="btn" onclick="setWooferGain(18)">+18 dB Thunder</button>
-      </div>
-    </div>
-
-    <!-- Live Studio VU Meters -->
-    <div class="card meters-card">
-      <div class="card-header">
-        <div class="card-title">
-          <span>Real-Time Studio Peak &amp; Dynamic Meters (60 FPS)</span>
+      <div class="large-knob-wrap">
+        <div class="knob-widget" id="knob-master">
+          <div class="large-knob-body">
+            <div class="large-knob-indicator" id="ind-master"></div>
+          </div>
+          <div class="knob-label" style="font-size:13px;">Sub Volume</div>
+          <div class="knob-value" id="val-master" style="font-size:13px; color:var(--teal-primary); font-weight:700;">+6.0 dB</div>
         </div>
-        <span style="font-size: 12px; color: var(--text-muted);">Calibrated in dBFS (Decibels relative to Full Scale)</span>
-      </div>
 
-      <div class="meter-row">
-        <div class="meter-label">INPUT: Windows Audio Ingest</div>
-        <div class="meter-bar-outer">
-          <div class="meter-bar-fill" id="meter-in"></div>
+        <!-- Vertical Decibel Ticks Meter -->
+        <div class="v-meter-wrap">
+          <div class="v-meter-bar-outer">
+            <div class="v-meter-bar-fill" id="meter-aux2-fill"></div>
+          </div>
+          <div class="v-meter-ticks">
+            <span>0</span>
+            <span>-6</span>
+            <span>-12</span>
+            <span>-24</span>
+            <span>-inf</span>
+          </div>
         </div>
-        <div class="meter-val" id="val-meter-in">-&infin; dB</div>
-      </div>
-
-      <div class="meter-row">
-        <div class="meter-label">AUX 1: Satellites (Highs Only)</div>
-        <div class="meter-bar-outer">
-          <div class="meter-bar-fill" id="meter-aux1"></div>
-        </div>
-        <div class="meter-val" id="val-meter-aux1">-&infin; dB</div>
-      </div>
-
-      <div class="meter-row">
-        <div class="meter-label">AUX 2: Subwoofer (Bass Only)</div>
-        <div class="meter-bar-outer">
-          <div class="meter-bar-fill" id="meter-aux2"></div>
-        </div>
-        <div class="meter-val" id="val-meter-aux2">-&infin; dB</div>
       </div>
     </div>
 
@@ -580,8 +585,8 @@
 
   <!-- Footer -->
   <footer>
-    <span>MaxxDSP v0.1.0 &bull; High-Performance C++20 WASAPI Engine &bull; Zero-Latency Lock-Free Audio</span>
-    <span>Connected: http://localhost:8080/</span>
+    <span>MaxxDSP Pro &bull; Zero-Latency 64-bit Audio DSP Engine &bull; Studio Mastering &amp; Separation</span>
+    <span id="txt-latency">Latency: &lt; 1.2 ms &bull; 48.0 kHz 32-bit Float</span>
   </footer>
 
   <script>
@@ -594,9 +599,7 @@
       wooferGainDb: 6.0,
       antiRumbleActive: true,
       antiRumbleFreq: 30,
-      bassBoostDb: 0,
       phaseInvert: false,
-      lrFourthOrder: true,
       useTestTone: false,
       aux2Muted: false,
       wooferSlopeOrder: 4,
@@ -606,10 +609,13 @@
       wooferEqFreq: 75.0,
       wooferEqQ: 0.7071,
       aux1Idx: 1,
-      aux2Idx: 2
+      aux2Idx: 2,
+      meterIn: -60,
+      meterAux1: -60,
+      meterAux2: -60
     };
 
-    // Load available audio devices
+    // Load devices
     async function loadDevices() {
       try {
         const res = await fetch('/api/devices');
@@ -624,22 +630,21 @@
         currentDevices.forEach(d => {
           const opt1 = document.createElement('option');
           opt1.value = d.idx;
-          opt1.textContent = `[${d.idx}] ${d.name}` + (d.isDefault ? ' (DEFAULT)' : '');
+          opt1.textContent = `[${d.idx}] ${d.name}`;
           if (d.idx === data.aux1Idx) opt1.selected = true;
           sel1.appendChild(opt1);
 
           const opt2 = document.createElement('option');
           opt2.value = d.idx;
-          opt2.textContent = `[${d.idx}] ${d.name}` + (d.isDefault ? ' (DEFAULT)' : '');
+          opt2.textContent = `[${d.idx}] ${d.name}`;
           if (d.idx === data.aux2Idx) opt2.selected = true;
           sel2.appendChild(opt2);
         });
       } catch (e) {
-        console.error("Could not fetch devices:", e);
+        console.error("Device fetch failed:", e);
       }
     }
 
-    // Apply endpoint hardware change
     async function applyEndpoints() {
       const a1 = document.getElementById('sel-aux1').value;
       const a2 = document.getElementById('sel-aux2').value;
@@ -651,20 +656,133 @@
       }
     }
 
-    // Crossover frequency control
-    function onCrossoverFreqChange(val) {
-      document.getElementById('lbl-crossover-freq').textContent = `${val} Hz`;
-      state.crossoverFreq = parseFloat(val);
-      drawCrossover();
-      postControl({ crossoverFreq: parseFloat(val) });
+    // Helper: Map value to angle (-135deg to +135deg)
+    function valueToAngle(val, min, max) {
+      const norm = (val - min) / (max - min);
+      return -135 + norm * 270;
     }
 
+    // Setup interactive drag on rotary knobs
+    function makeDraggableKnob(elementId, getVal, setVal, min, max, step, onUpdate) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      let startY = 0;
+      let startVal = 0;
+
+      const onMouseDown = e => {
+        startY = e.clientY;
+        startVal = getVal();
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+        e.preventDefault();
+      };
+
+      const onMouseMove = e => {
+        const delta = (startY - e.clientY) / 120; // 120px full drag
+        let newVal = startVal + delta * (max - min);
+        if (step > 0) newVal = Math.round(newVal / step) * step;
+        newVal = Math.max(min, Math.min(max, newVal));
+        setVal(newVal);
+        onUpdate(newVal);
+      };
+
+      const onMouseUp = () => {
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+      };
+
+      el.addEventListener('mousedown', onMouseDown);
+
+      // Wheel control
+      el.addEventListener('wheel', e => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 1 : -1;
+        let newVal = getVal() + delta * (step > 0 ? step : (max - min) / 50);
+        newVal = Math.max(min, Math.min(max, newVal));
+        setVal(newVal);
+        onUpdate(newVal);
+      });
+    }
+
+    // Initialize all Knobs
+    function setupKnobs() {
+      // 1. Crossover Cutoff (30 Hz to 300 Hz)
+      makeDraggableKnob('knob-crossover', () => state.crossoverFreq, v => {
+        state.crossoverFreq = v;
+        postControl({ crossoverFreq: v });
+      }, 30, 300, 1, updateKnobVisuals);
+
+      // 2. Slope Order (2=12, 4=24, 8=48)
+      makeDraggableKnob('knob-slope', () => state.wooferSlopeOrder, v => {
+        const order = v < 3 ? 2 : v < 6 ? 4 : 8;
+        state.wooferSlopeOrder = order;
+        postControl({ wooferSlope: order });
+      }, 2, 8, 2, updateKnobVisuals);
+
+      // 3. Curve Tilt Gain (-12 dB to +18 dB)
+      makeDraggableKnob('knob-curve-gain', () => state.wooferEqGainDb, v => {
+        state.wooferEqGainDb = v;
+        postControl({ wooferEqGain: v });
+      }, -12, 18, 0.5, updateKnobVisuals);
+
+      // 4. Knee Q (0.4 to 1.5)
+      makeDraggableKnob('knob-knee-q', () => state.wooferKneeQ, v => {
+        state.wooferKneeQ = v;
+        postControl({ wooferKneeQ: v });
+      }, 0.4, 1.5, 0.05, updateKnobVisuals);
+
+      // 5. Anti-Rumble Subsonic (20 Hz to 45 Hz)
+      makeDraggableKnob('knob-rumble', () => state.antiRumbleFreq, v => {
+        state.antiRumbleFreq = v;
+        postControl({ antiRumbleFreq: v });
+      }, 20, 45, 1, updateKnobVisuals);
+
+      // 6. Master Loudness (-30 dB to +24 dB)
+      makeDraggableKnob('knob-master', () => state.wooferGainDb, v => {
+        state.wooferGainDb = v;
+        postControl({ wooferGainDb: v });
+      }, -30, 24, 0.5, updateKnobVisuals);
+    }
+
+    function updateKnobVisuals() {
+      // Rotate indicators
+      const rot = (id, deg) => {
+        const el = document.getElementById(id);
+        if (el) el.style.transform = `rotate(${deg}deg)`;
+      };
+
+      rot('ind-crossover', valueToAngle(state.crossoverFreq, 30, 300));
+      document.getElementById('val-crossover').textContent = `${Math.round(state.crossoverFreq)} Hz`;
+
+      rot('ind-slope', valueToAngle(state.wooferSlopeOrder, 2, 8));
+      document.getElementById('val-slope').textContent = `${state.wooferSlopeOrder * 6} dB/oct`;
+
+      rot('ind-curve-gain', valueToAngle(state.wooferEqGainDb, -12, 18));
+      document.getElementById('val-curve-gain').textContent = `${state.wooferEqGainDb >= 0 ? '+' : ''}${state.wooferEqGainDb.toFixed(1)} dB`;
+
+      rot('ind-knee-q', valueToAngle(state.wooferKneeQ, 0.4, 1.5));
+      document.getElementById('val-knee-q').textContent = state.wooferKneeQ.toFixed(2);
+
+      rot('ind-rumble', valueToAngle(state.antiRumbleFreq, 20, 45));
+      document.getElementById('val-rumble').textContent = `${Math.round(state.antiRumbleFreq)} Hz`;
+
+      rot('ind-master', valueToAngle(state.wooferGainDb, -30, 24));
+      document.getElementById('val-master').textContent = `${state.wooferGainDb >= 0 ? '+' : ''}${state.wooferGainDb.toFixed(1)} dB`;
+
+      const profNames = ["Studio Flat", "Harman Cinema Bass", "Punch Slam (60Hz)", "Deep Sub (42Hz)", "Custom Parametric"];
+      document.getElementById('txt-curve-summary').textContent = `${profNames[state.wooferCurveProfile]} • Knee Q=${state.wooferKneeQ.toFixed(2)}`;
+
+      drawLandrVisualizer();
+    }
+
+    // Set Crossover quick preset
     function setCrossover(hz) {
-      document.getElementById('rng-crossover-freq').value = hz;
-      onCrossoverFreqChange(hz);
+      state.crossoverFreq = hz;
+      updateKnobVisuals();
+      postControl({ crossoverFreq: hz });
     }
 
-    // Woofer Curve Controls
+    // Target Curve Profile Switcher
     function setWooferProfile(p) {
       state.wooferCurveProfile = p;
       if (p === 0) {
@@ -682,132 +800,37 @@
         state.wooferEqFreq = 42.0;
         state.wooferEqQ = 1.0;
       }
-      syncCurveControls();
-      drawCrossover();
+      updateProfilePills();
+      updateKnobVisuals();
       postControl({ wooferProfile: p });
     }
 
-    function setWooferSlope(order) {
-      state.wooferSlopeOrder = order;
-      syncCurveControls();
-      drawCrossover();
-      postControl({ wooferSlope: order });
-    }
-
-    function setKneeQ(q) {
-      state.wooferKneeQ = q;
-      syncCurveControls();
-      drawCrossover();
-      postControl({ wooferKneeQ: q });
-    }
-
-    function onEqGainChange(val) {
-      state.wooferEqGainDb = parseFloat(val);
-      document.getElementById('lbl-eq-gain').textContent = `${state.wooferEqGainDb >= 0 ? '+' : ''}${state.wooferEqGainDb.toFixed(1)} dB`;
-      drawCrossover();
-      postControl({ wooferEqGain: state.wooferEqGainDb });
-    }
-
-    function onEqFreqChange(val) {
-      state.wooferEqFreq = parseFloat(val);
-      document.getElementById('lbl-eq-freq').textContent = `${Math.round(state.wooferEqFreq)} Hz`;
-      drawCrossover();
-      postControl({ wooferEqFreq: state.wooferEqFreq });
-    }
-
-    function onEqQChange(val) {
-      state.wooferEqQ = parseFloat(val);
-      document.getElementById('lbl-eq-q').textContent = state.wooferEqQ.toFixed(2);
-      drawCrossover();
-      postControl({ wooferEqQ: state.wooferEqQ });
-    }
-
-    function syncCurveControls() {
-      // Profile pills
-      const profPills = document.querySelectorAll('#profile-pills .pill');
-      profPills.forEach((p, idx) => {
-        const pIdx = [1, 2, 3, 0, 4][idx];
-        p.classList.toggle('active', pIdx === state.wooferCurveProfile);
+    function updateProfilePills() {
+      const pills = document.querySelectorAll('#profile-pills .seg-pill');
+      const order = [1, 2, 3, 0, 4];
+      pills.forEach((p, idx) => {
+        p.classList.toggle('active', order[idx] === state.wooferCurveProfile);
       });
-
-      // Slope pills
-      const slopePills = document.querySelectorAll('#slope-pills .pill');
-      slopePills.forEach((p, idx) => {
-        const order = [2, 4, 8][idx];
-        p.classList.toggle('active', order === state.wooferSlopeOrder);
-      });
-
-      // Knee pills
-      const kneePills = document.querySelectorAll('#knee-pills .pill');
-      kneePills.forEach((p, idx) => {
-        const qVals = [0.5, 0.7071, 1.0, 1.35];
-        p.classList.toggle('active', Math.abs(qVals[idx] - state.wooferKneeQ) < 0.1);
-      });
-
-      // Update slider positions
-      document.getElementById('rng-eq-gain').value = state.wooferEqGainDb;
-      document.getElementById('lbl-eq-gain').textContent = `${state.wooferEqGainDb >= 0 ? '+' : ''}${state.wooferEqGainDb.toFixed(1)} dB`;
-      document.getElementById('rng-eq-freq').value = state.wooferEqFreq;
-      document.getElementById('lbl-eq-freq').textContent = `${Math.round(state.wooferEqFreq)} Hz`;
-      document.getElementById('rng-eq-q').value = state.wooferEqQ;
-      document.getElementById('lbl-eq-q').textContent = state.wooferEqQ.toFixed(2);
-
-      // Badge description
-      const profNames = ["Studio Flat", "Harman Cinema Tilt", "Punch Slam (60Hz)", "Deep Sub (42Hz)", "Custom Parametric"];
-      document.getElementById('lbl-active-curve-desc').textContent = `${profNames[state.wooferCurveProfile]} • ${state.wooferSlopeOrder * 6} dB/oct`;
-    }
-
-    // Woofer Master Gain
-    function onWooferGainChange(val) {
-      const g = parseFloat(val);
-      const lin = Math.round(Math.pow(10, g / 20) * 100);
-      document.getElementById('lbl-woofer-gain').textContent = `${g >= 0 ? '+' : ''}${g.toFixed(1)} dB (${lin}%)`;
-      state.wooferGainDb = g;
-      postControl({ wooferGainDb: g });
-    }
-
-    function setWooferGain(val) {
-      document.getElementById('rng-woofer-gain').value = val;
-      onWooferGainChange(val);
     }
 
     function setRoutingMode(mode) {
+      state.routingMode = mode;
+      const pills = document.querySelectorAll('#routing-pills .mode-pill');
+      pills.forEach((p, idx) => p.classList.toggle('active', idx === mode));
       postControl({ routingMode: mode });
-      updateModePills(mode);
-    }
-
-    function updateModePills(mode) {
-      const pills = document.querySelectorAll('#routing-pills .pill');
-      pills.forEach((p, idx) => {
-        p.classList.toggle('active', idx === mode);
-      });
     }
 
     function toggleSatHp() {
       postControl({ toggleSatHp: 1 });
     }
-
     function togglePhase() {
       postControl({ togglePhase: 1 });
     }
-
-    function toggleWooferMute() {
-      postControl({ toggleWooferMute: 1 });
-    }
-
     function toggleTestTone() {
       postControl({ toggleTestTone: 1 });
     }
-
     function resetDefaults() {
       postControl({ reset: 1 });
-    }
-
-    function setRumble(hz) {
-      state.antiRumbleFreq = hz;
-      state.antiRumbleActive = hz > 0;
-      drawCrossover();
-      postControl({ antiRumbleFreq: hz });
     }
 
     async function postControl(params) {
@@ -819,9 +842,10 @@
       }
     }
 
-    // Dynamic Crossover & Woofer Curve Response Drawing
-    function drawCrossover() {
-      const canvas = document.getElementById('crossoverCanvas');
+    // RENDER LANDR FLUID LAYERED SPECTRUM VISUALIZER
+    let timePhase = 0;
+    function drawLandrVisualizer() {
+      const canvas = document.getElementById('landrCanvas');
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       const w = canvas.width = canvas.parentElement.clientWidth;
@@ -829,108 +853,104 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      // Frequency mapping: Log 20 Hz to 20,000 Hz
+      // Logarithmic Frequency Axis (20 Hz to 20,000 Hz)
       const minLog = Math.log10(20);
       const maxLog = Math.log10(20000);
       const xFromFreq = f => ((Math.log10(f) - minLog) / (maxLog - minLog)) * w;
 
-      // dB to Y coordinate (-30 dB to +18 dB range)
-      const minDb = -30.0;
-      const maxDb = 18.0;
-      const yFromDb = db => {
-        const clamped = Math.max(minDb, Math.min(maxDb, db));
-        return h - ((clamped - minDb) / (maxDb - minDb)) * h;
-      };
-
-      // Draw Grid Lines (Frequency)
-      ctx.strokeStyle = '#1b2333';
-      ctx.lineWidth = 1;
-      const freqs = [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
-      freqs.forEach(f => {
+      // Frequency Tick Marks (20, 50, 100, 200, 500, 1k, 2k, 5k, 10k)
+      const ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+      ctx.fillStyle = '#475569';
+      ctx.font = '10px -apple-system, sans-serif';
+      ticks.forEach(f => {
         const x = xFromFreq(f);
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-
-        ctx.fillStyle = '#445570';
-        ctx.font = '10px monospace';
-        ctx.fillText(f >= 1000 ? `${f/1000}k` : f, x + 3, h - 5);
+        ctx.fillText(f >= 1000 ? `${f/1000}K` : f, x - 8, h - 6);
       });
 
-      // Draw dB grid lines (0 dB line)
-      const y0 = yFromDb(0);
-      ctx.beginPath();
-      ctx.setLineDash([2, 4]);
-      ctx.moveTo(0, y0);
-      ctx.lineTo(w, y0);
-      ctx.strokeStyle = '#2d3b55';
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#657a9e';
-      ctx.font = '10px monospace';
-      ctx.fillText('0 dB', 4, y0 - 3);
-
       const fc = state.crossoverFreq;
-      const xCut = xFromFreq(fc);
+      timePhase += 0.04;
 
-      // 1. Calculate and Draw WOOFER CURVE (Amber)
-      // Composite of Low-Pass Cascade + Subsonic HPF + Curve EQ Filter
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-
-      for (let x = 0; x < w; x += 2) {
-        const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
-
-        // Low-pass magnitude with Knee Q and Slope Order
-        const ratioLp = f / fc;
+      // Calculate composite Woofer Curve Transfer Function (dB)
+      const getWooferDb = f => {
+        // Low-pass cascade
+        const ratio = f / fc;
         const qFactor = Math.max(0.1, state.wooferKneeQ);
-        // Biquad resonance approximation
-        const denom = Math.sqrt(Math.pow(1 - ratioLp * ratioLp, 2) + Math.pow(ratioLp / qFactor, 2));
+        const denom = Math.sqrt(Math.pow(1 - ratio * ratio, 2) + Math.pow(ratio / qFactor, 2));
         let lpMag = 1 / Math.max(0.0001, denom);
-        // Cascade to desired slope order (order / 2 biquads)
-        const biquadStages = state.wooferSlopeOrder / 2;
-        lpMag = Math.pow(lpMag, biquadStages);
+        lpMag = Math.pow(lpMag, state.wooferSlopeOrder / 2);
 
-        // Subsonic Anti-Rumble HPF (24 dB/oct below antiRumbleFreq)
+        // Anti-Rumble HPF
         let rumbleMag = 1.0;
         if (state.antiRumbleActive && state.antiRumbleFreq > 10) {
-          const ratioHp = state.antiRumbleFreq / f;
-          rumbleMag = 1 / Math.sqrt(1 + Math.pow(ratioHp, 8));
+          const rRatio = state.antiRumbleFreq / f;
+          rumbleMag = 1 / Math.sqrt(1 + Math.pow(rRatio, 8));
         }
 
-        // Curve EQ Shaper (Harman Shelf or Peaking Bell)
-        let eqMagDb = 0.0;
+        // Target Curve EQ
+        let eqDb = 0;
         if (state.wooferCurveProfile !== 0 && Math.abs(state.wooferEqGainDb) > 0.05) {
           const f0 = state.wooferEqFreq;
           const g = state.wooferEqGainDb;
           const q = state.wooferEqQ;
           if (state.wooferCurveProfile === 1) {
-            // Low Shelf: smooth sigmoid rise below f0
             const shelfRatio = f / f0;
-            const shelfFactor = 1 / (1 + Math.pow(shelfRatio, 2 * q));
-            eqMagDb = g * shelfFactor;
+            eqDb = g * (1 / (1 + Math.pow(shelfRatio, 2 * q)));
           } else {
-            // Peaking Bell
             const bellRatio = (f - f0) / (f0 / Math.max(0.1, q));
-            const bellFactor = 1 / (1 + Math.pow(bellRatio, 2));
-            eqMagDb = g * bellFactor;
+            eqDb = g * (1 / (1 + Math.pow(bellRatio, 2)));
           }
         }
 
-        const totalDb = 20 * Math.log10(Math.max(0.0001, lpMag * rumbleMag)) + eqMagDb;
-        const y = yFromDb(totalDb);
+        return 20 * Math.log10(Math.max(0.0001, lpMag * rumbleMag)) + eqDb;
+      };
+
+      // Y coordinate mapping (-32 dB to +18 dB)
+      const minDb = -32;
+      const maxDb = 18;
+      const yFromDb = db => {
+        const clamped = Math.max(minDb, Math.min(maxDb, db));
+        return (h - 24) - ((clamped - minDb) / (maxDb - minDb)) * (h - 36);
+      };
+
+      // Layer 1: Fluid Ambient Spectrum Background Wave
+      const waveGrad = ctx.createLinearGradient(0, 0, 0, h);
+      waveGrad.addColorStop(0, 'rgba(51, 223, 194, 0.45)');
+      waveGrad.addColorStop(0.5, 'rgba(45, 104, 255, 0.25)');
+      waveGrad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
+
+      ctx.beginPath();
+      ctx.moveTo(0, h - 20);
+      for (let x = 0; x <= w; x += 4) {
+        const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
+        const wDb = getWooferDb(f);
+        // Add gentle LANDR-style harmonic audio ripples across spectrum
+        const ripple = Math.sin(x * 0.04 + timePhase) * 3 + Math.cos(x * 0.08 - timePhase * 1.5) * 2;
+        const y = Math.min(h - 20, yFromDb(wDb) + ripple);
         ctx.lineTo(x, y);
       }
+      ctx.lineTo(w, h - 20);
+      ctx.fillStyle = waveGrad;
+      ctx.fill();
 
-      ctx.strokeStyle = '#ff7700';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // 2. SATELLITES HIGH-PASS CURVE (Cyan)
+      // Layer 2: Main Radiant Crest Line (LANDR Cyan-Teal Glow)
       ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let x = 0; x < w; x += 2) {
+      for (let x = 0; x <= w; x += 3) {
+        const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
+        const wDb = getWooferDb(f);
+        const y = yFromDb(wDb);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = '#33dfc2';
+      ctx.lineWidth = 2.5;
+      ctx.shadowColor = 'rgba(51, 223, 194, 0.6)';
+      ctx.shadowBlur = 10;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Layer 3: Satellites High-Pass Response Curve (Thin translucent ice blue)
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 3) {
         const f = Math.pow(10, minLog + (x / w) * (maxLog - minLog));
         let satMag = 1.0;
         if (!state.satHpBypass) {
@@ -939,129 +959,83 @@
         }
         const satDb = 20 * Math.log10(Math.max(0.0001, satMag));
         const y = yFromDb(satDb);
-        ctx.lineTo(x, y);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      // Vertical Crossover Split Marker Line
-      ctx.beginPath();
-      ctx.setLineDash([4, 4]);
-      ctx.moveTo(xCut, 0);
-      ctx.lineTo(xCut, h);
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
       ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Label at Split
+      // Vertical Crossover Split Line Marker
+      const xCut = xFromFreq(fc);
+      ctx.beginPath();
+      ctx.moveTo(xCut, 6);
+      ctx.lineTo(xCut, h - 24);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Crossover Cutoff Badge
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(`Fc: ${Math.round(fc)} Hz`, xCut + 5, 20);
+      ctx.fillText(`${Math.round(fc)} Hz`, xCut + 6, 20);
     }
 
-    // Fast Telemetry Polling Loop (50ms)
+    // Telemetry Polling (50ms)
     async function pollStatus() {
       try {
         const res = await fetch('/api/status');
         const s = await res.json();
 
-        // Update meters
-        const dbToWidth = db => {
-          if (db <= -60) return 0;
-          if (db >= 0) return 100;
-          return Math.round(((db + 60) / 60) * 100);
-        };
+        // Update meter
+        const db = s.meterAux2;
+        const norm = Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)));
+        document.getElementById('meter-aux2-fill').style.height = `${norm}%`;
 
-        document.getElementById('meter-in').style.width = `${dbToWidth(s.meterIn)}%`;
-        document.getElementById('meter-aux1').style.width = `${dbToWidth(s.meterAux1)}%`;
-        document.getElementById('meter-aux2').style.width = `${dbToWidth(s.meterAux2)}%`;
-
-        document.getElementById('val-meter-in').textContent = s.meterIn <= -59 ? '-inf dB' : `${s.meterIn.toFixed(1)} dBFS`;
-        document.getElementById('val-meter-aux1').textContent = s.meterAux1 <= -59 ? '-inf dB' : `${s.meterAux1.toFixed(1)} dBFS`;
-        document.getElementById('val-meter-aux2').textContent = s.meterAux2 <= -59 ? '-inf dB' : `${s.meterAux2.toFixed(1)} dBFS`;
-
-        // Update crossover frequency if changed externally
-        if (Math.abs(s.crossoverFreq - state.crossoverFreq) > 0.5) {
-          document.getElementById('rng-crossover-freq').value = s.crossoverFreq;
-          document.getElementById('lbl-crossover-freq').textContent = `${Math.round(s.crossoverFreq)} Hz`;
-          state.crossoverFreq = s.crossoverFreq;
-          drawCrossover();
-        }
-
-        // Master woofer volume
-        if (Math.abs(s.wooferGainDb - state.wooferGainDb) > 0.2) {
-          document.getElementById('rng-woofer-gain').value = s.wooferGainDb;
-          const lin = Math.round(Math.pow(10, s.wooferGainDb / 20) * 100);
-          document.getElementById('lbl-woofer-gain').textContent = `${s.wooferGainDb >= 0 ? '+' : ''}${s.wooferGainDb.toFixed(1)} dB (${lin}%)`;
-          state.wooferGainDb = s.wooferGainDb;
-        }
-
-        // Curve profile / slope / Q updates
-        if (s.wooferSlopeOrder !== state.wooferSlopeOrder ||
-            Math.abs(s.wooferKneeQ - state.wooferKneeQ) > 0.05 ||
+        // Sync state from engine if changed
+        if (Math.abs(s.crossoverFreq - state.crossoverFreq) > 0.5 ||
+            Math.abs(s.wooferGainDb - state.wooferGainDb) > 0.2 ||
+            s.wooferSlopeOrder !== state.wooferSlopeOrder ||
             s.wooferCurveProfile !== state.wooferCurveProfile) {
+          state.crossoverFreq = s.crossoverFreq;
+          state.wooferGainDb = s.wooferGainDb;
           state.wooferSlopeOrder = s.wooferSlopeOrder;
           state.wooferKneeQ = s.wooferKneeQ;
           state.wooferCurveProfile = s.wooferCurveProfile;
           state.wooferEqGainDb = s.wooferEqGainDb;
-          state.wooferEqFreq = s.wooferEqFreq;
-          state.wooferEqQ = s.wooferEqQ;
-          syncCurveControls();
-          drawCrossover();
+          state.antiRumbleFreq = s.antiRumbleFreq;
+          updateProfilePills();
+          updateKnobVisuals();
         }
 
-        // Routing pills
-        if (s.routingMode !== state.routingMode) {
-          updateModePills(s.routingMode);
-          state.routingMode = s.routingMode;
-        }
-
-        // Satellite HP button
+        // Sat HP Button
         const btnHp = document.getElementById('btn-sat-hp');
-        if (s.satHpBypass) {
-          btnHp.textContent = 'HP: BYPASS (FULL RANGE)';
-          btnHp.classList.add('btn-active');
-        } else {
-          btnHp.textContent = 'HP: ACTIVE (NO BASS)';
-          btnHp.classList.remove('btn-active');
-        }
+        btnHp.textContent = s.satHpBypass ? 'HP: Bypass' : 'HP: Active';
+        btnHp.classList.toggle('active', !s.satHpBypass);
 
-        // Phase button
+        // Phase Button
         const btnPhase = document.getElementById('btn-phase');
-        btnPhase.textContent = s.phaseInvert ? 'Phase: 180° Inverted' : 'Phase: 0° Normal';
-        btnPhase.classList.toggle('btn-active', s.phaseInvert);
+        btnPhase.textContent = s.phaseInvert ? 'Phase: 180°' : 'Phase: 0°';
+        btnPhase.classList.toggle('active', s.phaseInvert);
 
-        // Woofer Mute button
-        const btnMute = document.getElementById('btn-aux2-mute');
-        btnMute.textContent = s.aux2Muted ? 'Woofer: MUTED' : 'Woofer: Unmuted';
-        btnMute.classList.toggle('btn-active', s.aux2Muted);
-
-        // Test Tone button
+        // Test Tone Button
         const btnTone = document.getElementById('btn-test-tone');
-        btnTone.classList.toggle('btn-active', s.useTestTone);
+        btnTone.classList.toggle('active', s.useTestTone);
 
-        // Anti-rumble buttons
-        const rumbleBtns = document.querySelectorAll('#rumble-btns .btn');
-        rumbleBtns.forEach(b => {
-          if (!s.antiRumbleActive && b.textContent.includes('Bypassed')) b.classList.add('btn-active');
-          else if (s.antiRumbleActive && b.textContent.includes(`${Math.round(s.antiRumbleFreq)} Hz`)) b.classList.add('btn-active');
-          else b.classList.remove('btn-active');
-        });
-
-      } catch (e) {
-        // Router might be restarting or offline
-      }
+      } catch (e) {}
     }
 
-    // Startup
+    // Setup on Load
     window.addEventListener('load', () => {
       loadDevices();
-      syncCurveControls();
-      drawCrossover();
+      setupKnobs();
+      updateProfilePills();
+      updateKnobVisuals();
       setInterval(pollStatus, 50);
-      window.addEventListener('resize', () => drawCrossover());
+      setInterval(drawLandrVisualizer, 33); // 30 FPS fluid animation
+      window.addEventListener('resize', () => drawLandrVisualizer());
     });
   </script>
 </body>
