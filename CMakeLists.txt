@@ -150,6 +150,16 @@ target_link_libraries(maxxdsp_live_tuner PRIVATE
 )
 set_project_warnings(maxxdsp_live_tuner)
 
+add_executable(maxxdsp_aux_router
+    tools/aux_router/main.cpp
+)
+target_link_libraries(maxxdsp_aux_router PRIVATE
+    maxxdsp_routing
+    maxxdsp_device
+    maxxdsp_config
+)
+set_project_warnings(maxxdsp_aux_router)
+
 # -----------------------------------------------------------------------------
 # maxxdsp_tests
 # -----------------------------------------------------------------------------
