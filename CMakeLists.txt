@@ -29,16 +29,6 @@ target_link_libraries(maxxdsp_dsp INTERFACE maxxdsp_audio_core)
 set_project_warnings(maxxdsp_dsp)
 
 # -----------------------------------------------------------------------------
-# maxxdsp_routing
-# -----------------------------------------------------------------------------
-add_library(maxxdsp_routing INTERFACE)
-target_include_directories(maxxdsp_routing INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-target_link_libraries(maxxdsp_routing INTERFACE maxxdsp_audio_core maxxdsp_dsp)
-set_project_warnings(maxxdsp_routing)
-
-# -----------------------------------------------------------------------------
 # maxxdsp_config
 # -----------------------------------------------------------------------------
 add_library(maxxdsp_config INTERFACE)
@@ -70,6 +60,26 @@ target_link_libraries(maxxdsp_device PUBLIC
 set_project_warnings(maxxdsp_device)
 
 # -----------------------------------------------------------------------------
+# maxxdsp_routing
+# -----------------------------------------------------------------------------
+add_library(maxxdsp_routing STATIC
+    src/routing/AudioRouterEngine.cpp
+    src/routing/AudioRouterEngine.hpp
+    src/routing/ChannelMatrix.hpp
+    src/routing/MixBus.hpp
+    src/routing/RoutingGraph.hpp
+)
+target_include_directories(maxxdsp_routing PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(maxxdsp_routing PUBLIC
+    maxxdsp_audio_core
+    maxxdsp_dsp
+    maxxdsp_device
+)
+set_project_warnings(maxxdsp_routing)
+
+# -----------------------------------------------------------------------------
 # maxxdsp_device_probe (Diagnostic Utility)
 # -----------------------------------------------------------------------------
 add_executable(maxxdsp_device_probe
@@ -92,6 +102,18 @@ target_link_libraries(maxxdsp_audio_player PRIVATE
 set_project_warnings(maxxdsp_audio_player)
 
 # -----------------------------------------------------------------------------
+# maxxdsp_audio_router (Real-Time Audio Router CLI)
+# -----------------------------------------------------------------------------
+add_executable(maxxdsp_audio_router
+    tools/audio_router/main.cpp
+)
+target_link_libraries(maxxdsp_audio_router PRIVATE
+    maxxdsp_routing
+    maxxdsp_device
+)
+set_project_warnings(maxxdsp_audio_router)
+
+# -----------------------------------------------------------------------------
 # maxxdsp_tests
 # -----------------------------------------------------------------------------
 add_executable(maxxdsp_tests
@@ -100,6 +122,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_ChannelMatrix.cpp
     tests/unit/Test_DeviceEnumerator.cpp
     tests/unit/Test_WasapiClients.cpp
+    tests/unit/Test_AudioRouterEngine.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
