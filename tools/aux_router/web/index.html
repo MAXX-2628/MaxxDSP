@@ -524,7 +524,7 @@
 
     <div class="header-actions">
       <button class="pill-btn" id="btn-test-tone" onclick="toggleTestTone()">Tone 50Hz</button>
-      <button class="pill-btn active" id="btn-sat-hp" onclick="toggleSatHp()">HP: Active</button>
+      <button class="pill-btn active" id="btn-sat-hp" onclick="toggleSatHp()">AUX 1: Full Range</button>
       <button class="pill-btn" id="btn-phase" onclick="togglePhase()">Phase: 0&deg;</button>
       <button class="pill-btn" onclick="resetDefaults()">Reset</button>
     </div>
@@ -573,8 +573,8 @@
 
         <div class="device-block">
           <div class="device-title">
-            <span>AUX 1: Satellites (Speakers)</span>
-            <span style="color:var(--teal-primary); font-size:10px;">HIGHS &gt; Fc</span>
+            <span>AUX 1: Speakers (Realtek)</span>
+            <span style="color:var(--teal-primary); font-size:10px; font-weight:700;" id="badge-aux1-range">FULL RANGE (BASS + TREBLE)</span>
           </div>
           <select id="sel-aux1" onchange="applyEndpoints()"></select>
           <div id="badge-aux1" style="font-size:9.5px; color:var(--teal-primary); margin-top:3px; font-weight:600;">192 kHz &bull; Anti-Stutter Resampler Active</div>
@@ -689,9 +689,22 @@
               <button class="pill-btn" id="btn-mute-aux1" onclick="toggleAux1Mute()" style="font-size:9px; padding:2px 7px;">Mute</button>
               <button class="pill-btn" id="btn-solo-aux1" onclick="soloAux1()" style="font-size:9px; padding:2px 7px;">Solo</button>
             </div>
+            <!-- AUX 1 Normal Output Tone: Bass & Treble Shaping -->
+            <div style="display:flex; justify-content:space-between; width:100%; gap:6px; margin-top:8px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.05);">
+              <div style="display:flex; flex-direction:column; align-items:center; flex:1;">
+                <span style="font-size:8.5px; color:var(--text-muted); font-weight:700;">BASS</span>
+                <input type="range" id="slider-aux1-bass" min="-12" max="12" step="0.5" value="0" style="width:52px; height:3px; cursor:pointer;" oninput="onAux1BassChange(this.value)">
+                <span id="val-aux1-bass" style="font-size:9px; font-weight:700; color:var(--teal-primary);">0.0 dB</span>
+              </div>
+              <div style="display:flex; flex-direction:column; align-items:center; flex:1;">
+                <span style="font-size:8.5px; color:var(--text-muted); font-weight:700;">TREBLE</span>
+                <input type="range" id="slider-aux1-treble" min="-12" max="12" step="0.5" value="0" style="width:52px; height:3px; cursor:pointer;" oninput="onAux1TrebleChange(this.value)">
+                <span id="val-aux1-treble" style="font-size:9px; font-weight:700; color:var(--blue-accent);">0.0 dB</span>
+              </div>
+            </div>
           </div>
 
-          <div style="width:1px; height:100px; background:var(--border-subtle);"></div>
+          <div style="width:1px; height:120px; background:var(--border-subtle);"></div>
 
           <!-- AUX 2 Controller (Subwoofer) -->
           <div style="display:flex; flex-direction:column; align-items:center; flex:1;">
@@ -712,6 +725,12 @@
             <div style="display:flex; gap:4px; margin-top:6px;">
               <button class="pill-btn" id="btn-mute-aux2" onclick="toggleAux2Mute()" style="font-size:9px; padding:2px 7px;">Mute</button>
               <button class="pill-btn" id="btn-solo-aux2" onclick="soloAux2()" style="font-size:9px; padding:2px 7px;">Solo</button>
+            </div>
+            <!-- AUX 2 Punch (60Hz) -->
+            <div style="display:flex; flex-direction:column; align-items:center; width:100%; margin-top:8px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.05);">
+              <span style="font-size:8.5px; color:var(--text-muted); font-weight:700;">SUB PUNCH</span>
+              <input type="range" id="slider-punch" min="0" max="18" step="1" value="0" style="width:90px; height:3px; cursor:pointer;" oninput="onPunchSlider(this.value)">
+              <span id="val-punch-slider" style="font-size:9px; font-weight:700; color:var(--amber-accent);">0 dB</span>
             </div>
           </div>
         </div>
@@ -944,13 +963,18 @@
     let currentDevices = [];
     let state = {
       crossoverFreq: 100,
-      satHpBypass: false,
+      satHpBypass: true,
       routingMode: 0,
-      wooferGainDb: 6.0,
+      aux1GainDb: 0.0,
+      aux1BassDb: 0.0,
+      aux1TrebleDb: 0.0,
+      aux2GainDb: 6.0,
+      masterGainDb: 0.0,
       antiRumbleActive: true,
       antiRumbleFreq: 30,
       phaseInvert: false,
       useTestTone: false,
+      aux1Muted: false,
       aux2Muted: false,
       wooferSlopeOrder: 4,
       wooferKneeQ: 0.7071,
@@ -1386,6 +1410,31 @@
     function soloAux1() { postControl({ soloAux1: 1 }); }
     function soloAux2() { postControl({ soloAux2: 1 }); }
     function unmuteAll() { postControl({ unmuteAll: 1 }); }
+    function onAux1BassChange(val) {
+      const v = parseFloat(val);
+      state.aux1BassDb = v;
+      const el = document.getElementById('val-aux1-bass');
+      if (el) el.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`;
+      postControl({ aux1BassDb: v });
+      drawLandrVisualizer();
+    }
+
+    function onAux1TrebleChange(val) {
+      const v = parseFloat(val);
+      state.aux1TrebleDb = v;
+      const el = document.getElementById('val-aux1-treble');
+      if (el) el.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`;
+      postControl({ aux1TrebleDb: v });
+      drawLandrVisualizer();
+    }
+
+    function onPunchSlider(val) {
+      const v = parseFloat(val);
+      postControl({ bassBoostDb: v });
+      const el = document.getElementById('val-punch-slider');
+      if (el) el.textContent = `+${Math.round(v)} dB`;
+    }
+
     function onMasterSlider(val) {
       const v = parseFloat(val);
       state.masterGainDb = v;
@@ -1597,6 +1646,30 @@
           updateKnobVisuals();
         }
 
+        // Sync AUX 1 Bass and Treble
+        if (s.aux1BassDb !== undefined && Math.abs(s.aux1BassDb - state.aux1BassDb) > 0.4) {
+          state.aux1BassDb = s.aux1BassDb;
+          const sl = document.getElementById('slider-aux1-bass');
+          if (sl) sl.value = s.aux1BassDb;
+          const txt = document.getElementById('val-aux1-bass');
+          if (txt) txt.textContent = `${s.aux1BassDb >= 0 ? '+' : ''}${s.aux1BassDb.toFixed(1)} dB`;
+        }
+        if (s.aux1TrebleDb !== undefined && Math.abs(s.aux1TrebleDb - state.aux1TrebleDb) > 0.4) {
+          state.aux1TrebleDb = s.aux1TrebleDb;
+          const sl = document.getElementById('slider-aux1-treble');
+          if (sl) sl.value = s.aux1TrebleDb;
+          const txt = document.getElementById('val-aux1-treble');
+          if (txt) txt.textContent = `${s.aux1TrebleDb >= 0 ? '+' : ''}${s.aux1TrebleDb.toFixed(1)} dB`;
+        }
+        if (s.bassBoostDb !== undefined) {
+          const sl = document.getElementById('slider-punch');
+          if (sl && Math.abs(parseFloat(sl.value) - s.bassBoostDb) > 0.4) {
+            sl.value = s.bassBoostDb;
+            const txt = document.getElementById('val-punch-slider');
+            if (txt) txt.textContent = `+${Math.round(s.bassBoostDb)} dB`;
+          }
+        }
+
         // Compressor Gain Reduction Meter
         const gr = Math.abs(s.meterCompGr || 0);
         const grNorm = Math.min(100, (gr / 20.0) * 100);
@@ -1632,8 +1705,14 @@
 
         // Sat HP Button
         const btnHp = document.getElementById('btn-sat-hp');
-        btnHp.textContent = s.satHpBypass ? 'HP: Bypass' : 'HP: Active';
-        btnHp.classList.toggle('active', !s.satHpBypass);
+        if (btnHp) {
+          btnHp.textContent = s.satHpBypass ? 'AUX 1: Full Range' : 'AUX 1: Highs Only';
+          btnHp.classList.toggle('active', s.satHpBypass);
+        }
+        const badgeRange = document.getElementById('badge-aux1-range');
+        if (badgeRange) {
+          badgeRange.textContent = s.satHpBypass ? 'FULL RANGE (BASS + TREBLE)' : 'HIGHS > Fc';
+        }
 
         // Phase Button
         const btnPhase = document.getElementById('btn-phase');

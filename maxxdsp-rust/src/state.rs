@@ -29,6 +29,8 @@ pub struct DspState {
     pub routing_mode: AtomicU8,
     pub woofer_gain_db: AtomicF32,
     pub aux1_gain_db: AtomicF32,
+    pub aux1_bass_db: AtomicF32,
+    pub aux1_treble_db: AtomicF32,
     pub master_gain_db: AtomicF32,
     pub aux1_muted: AtomicBool,
     pub aux2_muted: AtomicBool,
@@ -79,11 +81,13 @@ impl Default for DspState {
     fn default() -> Self {
         Self {
             crossover_freq: AtomicF32::new(100.0),
-            satellite_hp_bypass: AtomicBool::new(false),
+            satellite_hp_bypass: AtomicBool::new(true),
             crossover_active: AtomicBool::new(true),
             routing_mode: AtomicU8::new(0),
             woofer_gain_db: AtomicF32::new(6.0),
             aux1_gain_db: AtomicF32::new(0.0),
+            aux1_bass_db: AtomicF32::new(0.0),
+            aux1_treble_db: AtomicF32::new(0.0),
             master_gain_db: AtomicF32::new(0.0),
             aux1_muted: AtomicBool::new(false),
             aux2_muted: AtomicBool::new(false),

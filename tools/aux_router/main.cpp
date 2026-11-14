@@ -269,7 +269,7 @@ int main(int argc, char* argv[]) {
 
     // DSP Parameters
     std::atomic<float> crossoverFreq{std::clamp(initialCrossover, 30.0f, 400.0f)}; // Crossover Cutoff (Hz)
-    std::atomic<bool> satelliteHpBypass{false}; // Default FALSE = High-Pass ACTIVE on Satellites (NO BASS ON SATELLITES!)
+    std::atomic<bool> satelliteHpBypass{true}; // Default TRUE = Full-Range Normal Output on AUX 1 (Bass + Treble)
     std::atomic<bool> crossoverActive{true};
     std::atomic<bool> lrFourthOrder{true}; // true = 24 dB/oct, false = 12 dB/oct
     std::atomic<bool> antiRumbleActive{true}; // Subsonic Anti-Rumble High-Pass Filter (Eliminates mud & driver flapping)
@@ -277,6 +277,8 @@ int main(int argc, char* argv[]) {
     std::atomic<bool> aux1Muted{false};
     std::atomic<bool> aux2Muted{false};
     std::atomic<float> aux1GainDb{0.0f}; // Satellites gain
+    std::atomic<float> aux1BassDb{0.0f}; // AUX 1 Bass tone control (-12 dB to +12 dB @ 100 Hz)
+    std::atomic<float> aux1TrebleDb{0.0f}; // AUX 1 Treble tone control (-12 dB to +12 dB @ 8000 Hz)
     std::atomic<float> aux2GainDb{std::clamp(initialWooferGain, -40.0f, 30.0f)}; // Woofer Bass gain trim (-40 dB to +30 dB)
     std::atomic<float> masterGainDb{0.0f}; // Master Volume trim (-40 dB to +6 dB)
     std::atomic<float> bassBoostDb{0.0f}; // 0 dB, +6 dB, +12 dB, +18 dB sub-bass punch
@@ -362,6 +364,42 @@ int main(int argc, char* argv[]) {
     };
     updateBassPunch();
 
+    // AUX 1 Bass & Treble Tone Filters (Full-Range normal output shaping)
+    dsp::BiquadFilter aux1BassFilterL;
+    dsp::BiquadFilter aux1BassFilterR;
+    dsp::BiquadFilter aux1TrebleFilterL;
+    dsp::BiquadFilter aux1TrebleFilterR;
+
+    auto updateAux1ToneFilters = [&]() {
+        float b = aux1BassDb.load(std::memory_order_relaxed);
+        float t = aux1TrebleDb.load(std::memory_order_relaxed);
+
+        if (std::abs(b) > 0.05f) {
+            auto bCoeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::LowShelf, sampleRate, 100.0f, 0.7071f, b);
+            aux1BassFilterL.setCoefficients(bCoeffs);
+            aux1BassFilterR.setCoefficients(bCoeffs);
+        } else {
+            dsp::BiquadCoefficients unity;
+            unity.b0 = 1.0f; unity.b1 = 0.0f; unity.b2 = 0.0f;
+            unity.a1 = 0.0f; unity.a2 = 0.0f;
+            aux1BassFilterL.setCoefficients(unity);
+            aux1BassFilterR.setCoefficients(unity);
+        }
+
+        if (std::abs(t) > 0.05f) {
+            auto tCoeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::HighShelf, sampleRate, 8000.0f, 0.7071f, t);
+            aux1TrebleFilterL.setCoefficients(tCoeffs);
+            aux1TrebleFilterR.setCoefficients(tCoeffs);
+        } else {
+            dsp::BiquadCoefficients unity;
+            unity.b0 = 1.0f; unity.b1 = 0.0f; unity.b2 = 0.0f;
+            unity.a1 = 0.0f; unity.a2 = 0.0f;
+            aux1TrebleFilterL.setCoefficients(unity);
+            aux1TrebleFilterR.setCoefficients(unity);
+        }
+    };
+    updateAux1ToneFilters();
+
     // Limiters: 90ms release on satellites and 150ms on woofer prevents waveform ripple and limiter chatter
     dsp::PeakLimiter limiterAux1;
     dsp::PeakLimiter limiterAux2;
@@ -446,6 +484,12 @@ int main(int argc, char* argv[]) {
         for (uint32_t f = 0; f < frames; ++f) {
             float satL = bufHighL[f] * satGain;
             float satR = bufHighR[f] * satGain;
+
+            // AUX 1 Full-Range Tone Control (Bass & Treble Shaping)
+            satL = aux1BassFilterL.processSample(satL);
+            satR = aux1BassFilterR.processSample(satR);
+            satL = aux1TrebleFilterL.processSample(satL);
+            satR = aux1TrebleFilterR.processSample(satR);
 
             // Acoustic sum: 0.7071 * (InL + InR) for equal acoustic energy
             float monoBass = 0.7071f * (bufInL[f] + bufInR[f]) * wooferGain;
@@ -695,6 +739,8 @@ int main(int argc, char* argv[]) {
                  << ",\"antiRumbleFreq\":" << antiRumbleFreq.load(std::memory_order_relaxed)
                  << ",\"bassBoostDb\":" << bassBoostDb.load(std::memory_order_relaxed)
                  << ",\"aux1GainDb\":" << aux1GainDb.load(std::memory_order_relaxed)
+                 << ",\"aux1BassDb\":" << aux1BassDb.load(std::memory_order_relaxed)
+                 << ",\"aux1TrebleDb\":" << aux1TrebleDb.load(std::memory_order_relaxed)
                  << ",\"aux2GainDb\":" << aux2GainDb.load(std::memory_order_relaxed)
                  << ",\"masterGainDb\":" << masterGainDb.load(std::memory_order_relaxed)
                  << ",\"aux1Muted\":" << (aux1Muted.load(std::memory_order_relaxed) ? "true" : "false")
@@ -811,6 +857,20 @@ int main(int argc, char* argv[]) {
                 aux1Muted.store(false);
             }
 
+            std::string cAux1Bass = parseParam("aux1BassDb");
+            if (!cAux1Bass.empty()) {
+                float b = std::clamp(std::stof(cAux1Bass), -12.0f, 12.0f);
+                aux1BassDb.store(b);
+                updateAux1ToneFilters();
+            }
+
+            std::string cAux1Treble = parseParam("aux1TrebleDb");
+            if (!cAux1Treble.empty()) {
+                float t = std::clamp(std::stof(cAux1Treble), -12.0f, 12.0f);
+                aux1TrebleDb.store(t);
+                updateAux1ToneFilters();
+            }
+
             std::string cMasterGain = parseParam("masterGainDb");
             if (!cMasterGain.empty()) {
                 float g = std::clamp(std::stof(cMasterGain), -40.0f, 6.0f);
@@ -889,10 +949,15 @@ int main(int argc, char* argv[]) {
             }
 
             if (!parseParam("reset").empty()) {
+                aux1GainDb.store(0.0f);
+                aux1BassDb.store(0.0f);
+                aux1TrebleDb.store(0.0f);
+                updateAux1ToneFilters();
+                aux1Muted.store(false);
                 aux2GainDb.store(6.0f);
                 bassBoostDb.store(0.0f);
                 updateBassPunch();
-                satelliteHpBypass.store(false);
+                satelliteHpBypass.store(true);
                 crossoverFreq.store(100.0f);
                 wooferSlopeOrder.store(4);
                 wooferKneeQ.store(0.7071f);
@@ -1147,10 +1212,15 @@ int main(int argc, char* argv[]) {
                 aux2Muted.store(m);
                 statusMsg = m ? "Woofer Bass [MUTED]" : "Woofer Bass [UNMUTED]";
             } else if (key == 'r' || key == 'R') {
+                aux1GainDb.store(0.0f);
+                aux1BassDb.store(0.0f);
+                aux1TrebleDb.store(0.0f);
+                updateAux1ToneFilters();
+                aux1Muted.store(false);
                 aux2GainDb.store(6.0f);
                 bassBoostDb.store(0.0f);
                 updateBassPunch();
-                satelliteHpBypass.store(false);
+                satelliteHpBypass.store(true);
                 crossoverFreq.store(100.0f);
                 wooferSlopeOrder.store(4);
                 wooferKneeQ.store(0.7071f);
@@ -1164,7 +1234,7 @@ int main(int argc, char* argv[]) {
                 updateSubsonicFilter();
                 phaseInvert.store(false);
                 aux2Muted.store(false);
-                statusMsg = "Defaults Restored: Dual Split (100 Hz, Satellites Highs Only, +6 dB, Harman Bass Curve)";
+                statusMsg = "Defaults Restored: Dual Split (100 Hz, AUX 1 Full-Range Normal Bass+Treble, AUX 2 Sub, Harman Bass Curve)";
             } else if (key == '+' || key == '=') {
                 float f = crossoverFreq.load() + 5.0f;
                 if (f > 400.0f) f = 400.0f;
@@ -1203,7 +1273,8 @@ int main(int argc, char* argv[]) {
         else modeDesc = "SOLO SATELLITES (HIGHS ONLY)";
 
         std::cout << "Routing Mode         : [" << modeDesc << "]\n";
-        std::wcout << L"AUX 1 (Satellites)   : [" << chosenAux1 << L"] " << allDevices[aux1RawIdx].friendlyName << L" [HIGHS & MIDS ONLY]\n";
+        std::wcout << L"AUX 1 (Speakers)     : [" << chosenAux1 << L"] " << allDevices[aux1RawIdx].friendlyName
+                   << (satelliteHpBypass.load() ? L" [FULL RANGE NORMAL OUTPUT (BASS + TREBLE)]\n" : L" [HIGHS & MIDS ONLY]\n");
         std::wcout << L"AUX 2 (Subwoofer)    : [" << chosenAux2 << L"] " << allDevices[aux2RawIdx].friendlyName << L" [BASS ONLY]\n\n";
 
         float gLin = std::pow(10.0f, aux2GainDb.load() / 20.0f);
@@ -1251,7 +1322,7 @@ int main(int argc, char* argv[]) {
         std::cout << "--- REAL-TIME AUDIO STREAM METERS ---\n";
         std::cout << "  INPUT: Windows Audio Ingest       ["
                   << makeVuBar(dbIn)   << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbIn   << " dBFS\n";
-        std::cout << "  AUX 1: Satellites (HIGHS ONLY)    ["
+        std::cout << "  AUX 1: Speakers (" << (satelliteHpBypass.load() ? "FULL-RANGE" : "HIGHS") << ")      ["
                   << makeVuBar(dbAux1) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux1 << " dBFS\n";
         std::cout << "  AUX 2: Woofer (BASS ONLY)         ["
                   << makeVuBar(dbAux2) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux2 << " dBFS\n\n";

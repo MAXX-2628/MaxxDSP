@@ -74,13 +74,15 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
         eq_json.push(']');
 
         let json = format!(
-            r#"{{"crossoverFreq":{},"satHpBypass":{},"crossoverActive":{},"routingMode":{},"wooferGainDb":{},"aux1GainDb":{},"masterGainDb":{},"aux1Muted":{},"aux2Muted":{},"aux1SampleRate":{},"aux2SampleRate":{},"antiRumbleActive":{},"antiRumbleFreq":{},"phaseInvert":{},"useTestTone":{},"wooferSlopeOrder":{},"wooferKneeQ":{},"wooferCurveProfile":{},"wooferEqGainDb":{},"wooferEqFreq":{},"wooferEqQ":{},"meterIn":{},"meterAux1":{},"meterAux2":{},"eqEnabled":{},"eqBands":{},"dynamicBassEnabled":{},"dynamicBassIntensity":{},"dynamicBassFreq":{},"compEnabled":{},"compThreshold":{},"compRatio":{},"compAttack":{},"compRelease":{},"compMakeup":{},"meterCompGr":{},"convolverEnabled":{},"convolverProfile":{},"convolverWetDry":{}}}"#,
+            r#"{{"crossoverFreq":{},"satHpBypass":{},"crossoverActive":{},"routingMode":{},"wooferGainDb":{},"aux1GainDb":{},"aux1BassDb":{},"aux1TrebleDb":{},"masterGainDb":{},"aux1Muted":{},"aux2Muted":{},"aux1SampleRate":{},"aux2SampleRate":{},"antiRumbleActive":{},"antiRumbleFreq":{},"phaseInvert":{},"useTestTone":{},"wooferSlopeOrder":{},"wooferKneeQ":{},"wooferCurveProfile":{},"wooferEqGainDb":{},"wooferEqFreq":{},"wooferEqQ":{},"meterIn":{},"meterAux1":{},"meterAux2":{},"eqEnabled":{},"eqBands":{},"dynamicBassEnabled":{},"dynamicBassIntensity":{},"dynamicBassFreq":{},"compEnabled":{},"compThreshold":{},"compRatio":{},"compAttack":{},"compRelease":{},"compMakeup":{},"meterCompGr":{},"convolverEnabled":{},"convolverProfile":{},"convolverWetDry":{}}}"#,
             state.crossover_freq.load(Ordering::Relaxed),
             state.satellite_hp_bypass.load(Ordering::Relaxed),
             state.crossover_active.load(Ordering::Relaxed),
             state.routing_mode.load(Ordering::Relaxed),
             state.woofer_gain_db.load(Ordering::Relaxed),
             state.aux1_gain_db.load(Ordering::Relaxed),
+            state.aux1_bass_db.load(Ordering::Relaxed),
+            state.aux1_treble_db.load(Ordering::Relaxed),
             state.master_gain_db.load(Ordering::Relaxed),
             state.aux1_muted.load(Ordering::Relaxed),
             state.aux2_muted.load(Ordering::Relaxed),
@@ -155,6 +157,16 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
                         if let Ok(val) = v.parse::<f32>() {
                             state.aux1_gain_db.store(val.clamp(-40.0, 12.0), Ordering::Relaxed);
                             state.aux1_muted.store(false, Ordering::Relaxed);
+                        }
+                    }
+                    "aux1BassDb" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.aux1_bass_db.store(val.clamp(-12.0, 12.0), Ordering::Relaxed);
+                        }
+                    }
+                    "aux1TrebleDb" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.aux1_treble_db.store(val.clamp(-12.0, 12.0), Ordering::Relaxed);
                         }
                     }
                     "masterGainDb" => {
@@ -339,7 +351,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
 
                     "reset" => {
                         state.crossover_freq.store(100.0, Ordering::Relaxed);
-                        state.satellite_hp_bypass.store(false, Ordering::Relaxed);
+                        state.satellite_hp_bypass.store(true, Ordering::Relaxed);
+                        state.aux1_gain_db.store(0.0, Ordering::Relaxed);
+                        state.aux1_bass_db.store(0.0, Ordering::Relaxed);
+                        state.aux1_treble_db.store(0.0, Ordering::Relaxed);
+                        state.aux1_muted.store(false, Ordering::Relaxed);
+                        state.aux2_muted.store(false, Ordering::Relaxed);
                         state.woofer_gain_db.store(6.0, Ordering::Relaxed);
                         state.woofer_slope_order.store(4, Ordering::Relaxed);
                         state.woofer_knee_q.store(0.7071, Ordering::Relaxed);

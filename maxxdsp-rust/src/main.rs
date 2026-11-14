@@ -13,8 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use dsp::{
-    Convolver, CrossoverOrder, DynamicBass, DynamicsCompressor, LinkwitzRileyCrossover,
-    ParametricEq, PeakLimiter, NUM_EQ_BANDS,
+    BiquadCoefficients, BiquadFilter, Convolver, CrossoverOrder, DynamicBass, DynamicsCompressor,
+    FilterType, LinkwitzRileyCrossover, ParametricEq, PeakLimiter, NUM_EQ_BANDS,
 };
 use state::DspState;
 
@@ -56,6 +56,10 @@ fn main() {
         let mut compressor = DynamicsCompressor::new(sample_rate);
         let mut limiter_aux1 = PeakLimiter::new(sample_rate, -0.1, 1.0, 90.0);
         let mut limiter_aux2 = PeakLimiter::new(sample_rate, -0.1, 1.0, 150.0);
+        let mut aux1_bass_filter = BiquadFilter::new();
+        let mut aux1_treble_filter = BiquadFilter::new();
+        let mut prev_aux1_bass = 0.0f32;
+        let mut prev_aux1_treble = 0.0f32;
 
         let mut phase: f32 = 0.0;
         let frames = 256;
@@ -140,6 +144,32 @@ fn main() {
             compressor.enabled = comp_on;
             compressor.set_parameters(comp_thresh, comp_ratio, comp_att, comp_rel, 6.0, comp_makeup);
 
+            // 6. Sync AUX 1 Bass and Treble Tone Filters
+            let aux1_bass_db = dsp_state.aux1_bass_db.load(Ordering::Relaxed);
+            let aux1_treble_db = dsp_state.aux1_treble_db.load(Ordering::Relaxed);
+
+            if (aux1_bass_db - prev_aux1_bass).abs() > 0.05 {
+                prev_aux1_bass = aux1_bass_db;
+                if aux1_bass_db.abs() > 0.05 {
+                    aux1_bass_filter.set_coefficients(BiquadCoefficients::make_filter(
+                        FilterType::LowShelf, sample_rate, 100.0, 0.7071, aux1_bass_db,
+                    ));
+                } else {
+                    aux1_bass_filter.set_coefficients(BiquadCoefficients::default());
+                }
+            }
+
+            if (aux1_treble_db - prev_aux1_treble).abs() > 0.05 {
+                prev_aux1_treble = aux1_treble_db;
+                if aux1_treble_db.abs() > 0.05 {
+                    aux1_treble_filter.set_coefficients(BiquadCoefficients::make_filter(
+                        FilterType::HighShelf, sample_rate, 8000.0, 0.7071, aux1_treble_db,
+                    ));
+                } else {
+                    aux1_treble_filter.set_coefficients(BiquadCoefficients::default());
+                }
+            }
+
             let mut peak_in = 0.0f32;
             let mut peak_aux1 = 0.0f32;
             let mut peak_aux2 = 0.0f32;
@@ -171,6 +201,9 @@ fn main() {
                 // Stage 4: Linkwitz-Riley Crossover (Splits Satellite highs and Woofer bass)
                 let (mut low, mut high_out) = crossover.process_sample(sample_conv);
                 high_out *= sat_gain;
+                // AUX 1 Full-Range Tone Shaping (Bass & Treble)
+                high_out = aux1_bass_filter.process_sample(high_out);
+                high_out = aux1_treble_filter.process_sample(high_out);
                 low *= woofer_gain;
 
                 // Stage 5: Studio Dynamics Compressor
