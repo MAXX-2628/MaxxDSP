@@ -29,7 +29,7 @@ pub fn start_http_server(
 }
 
 fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str) {
-    let mut buffer = [0u8; 4096];
+    let mut buffer = [0u8; 8192];
     let bytes_read = match stream.read(&mut buffer) {
         Ok(n) if n > 0 => n,
         _ => return,
@@ -64,8 +64,17 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
     }
 
     if path == "/api/status" {
+        let mut eq_json = String::from("[");
+        for i in 0..10 {
+            if i > 0 {
+                eq_json.push(',');
+            }
+            eq_json.push_str(&format!("{:.1}", state.eq_bands[i].load(Ordering::Relaxed)));
+        }
+        eq_json.push(']');
+
         let json = format!(
-            r#"{{"crossoverFreq":{},"satHpBypass":{},"crossoverActive":{},"routingMode":{},"wooferGainDb":{},"aux1GainDb":{},"aux2Muted":{},"antiRumbleActive":{},"antiRumbleFreq":{},"phaseInvert":{},"useTestTone":{},"wooferSlopeOrder":{},"wooferKneeQ":{},"wooferCurveProfile":{},"wooferEqGainDb":{},"wooferEqFreq":{},"wooferEqQ":{},"meterIn":{},"meterAux1":{},"meterAux2":{}}}"#,
+            r#"{{"crossoverFreq":{},"satHpBypass":{},"crossoverActive":{},"routingMode":{},"wooferGainDb":{},"aux1GainDb":{},"aux2Muted":{},"antiRumbleActive":{},"antiRumbleFreq":{},"phaseInvert":{},"useTestTone":{},"wooferSlopeOrder":{},"wooferKneeQ":{},"wooferCurveProfile":{},"wooferEqGainDb":{},"wooferEqFreq":{},"wooferEqQ":{},"meterIn":{},"meterAux1":{},"meterAux2":{},"eqEnabled":{},"eqBands":{},"dynamicBassEnabled":{},"dynamicBassIntensity":{},"dynamicBassFreq":{},"compEnabled":{},"compThreshold":{},"compRatio":{},"compAttack":{},"compRelease":{},"compMakeup":{},"meterCompGr":{},"convolverEnabled":{},"convolverProfile":{},"convolverWetDry":{}}}"#,
             state.crossover_freq.load(Ordering::Relaxed),
             state.satellite_hp_bypass.load(Ordering::Relaxed),
             state.crossover_active.load(Ordering::Relaxed),
@@ -86,6 +95,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
             state.meter_in.load(Ordering::Relaxed),
             state.meter_aux1.load(Ordering::Relaxed),
             state.meter_aux2.load(Ordering::Relaxed),
+            state.eq_enabled.load(Ordering::Relaxed),
+            eq_json,
+            state.dynamic_bass_enabled.load(Ordering::Relaxed),
+            state.dynamic_bass_intensity.load(Ordering::Relaxed),
+            state.dynamic_bass_freq.load(Ordering::Relaxed),
+            state.comp_enabled.load(Ordering::Relaxed),
+            state.comp_threshold_db.load(Ordering::Relaxed),
+            state.comp_ratio.load(Ordering::Relaxed),
+            state.comp_attack_ms.load(Ordering::Relaxed),
+            state.comp_release_ms.load(Ordering::Relaxed),
+            state.comp_makeup_gain_db.load(Ordering::Relaxed),
+            state.meter_comp_gr.load(Ordering::Relaxed),
+            state.convolver_enabled.load(Ordering::Relaxed),
+            state.convolver_profile.load(Ordering::Relaxed),
+            state.convolver_wet_dry.load(Ordering::Relaxed),
         );
 
         let resp = format!(
@@ -184,6 +208,99 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
                         let cur = state.use_test_tone.load(Ordering::Relaxed);
                         state.use_test_tone.store(!cur, Ordering::Relaxed);
                     }
+
+                    // --- 10-Band EQ Controls ---
+                    "toggleEq" => {
+                        let cur = state.eq_enabled.load(Ordering::Relaxed);
+                        state.eq_enabled.store(!cur, Ordering::Relaxed);
+                    }
+                    "eqBand0" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[0].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand1" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[1].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand2" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[2].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand3" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[3].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand4" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[4].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand5" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[5].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand6" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[6].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand7" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[7].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand8" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[8].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqBand9" => { if let Ok(val) = v.parse::<f32>() { state.eq_bands[9].store(val.clamp(-15.0, 15.0), Ordering::Relaxed); } }
+                    "eqPreset" => {
+                        let gains = match v {
+                            "bass" => [5.0, 4.0, 2.5, 0.5, -1.0, 0.0, 1.0, 2.0, 2.5, 3.0],
+                            "master" => [1.5, 1.0, 0.5, 0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5],
+                            "clarity" => [-2.0, -1.0, 0.0, 0.5, 1.5, 3.0, 3.5, 2.0, 1.0, 0.5],
+                            "club" => [6.0, 5.0, 3.0, 0.0, -1.5, 0.0, 1.5, 3.0, 4.0, 4.5],
+                            "flat" => [0.0; 10],
+                            _ => [0.0; 10],
+                        };
+                        for i in 0..10 {
+                            state.eq_bands[i].store(gains[i], Ordering::Relaxed);
+                        }
+                    }
+
+                    // --- Dynamic Bass Controls ---
+                    "toggleDynamicBass" => {
+                        let cur = state.dynamic_bass_enabled.load(Ordering::Relaxed);
+                        state.dynamic_bass_enabled.store(!cur, Ordering::Relaxed);
+                    }
+                    "dynamicBassIntensity" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.dynamic_bass_intensity.store(val.clamp(0.0, 1.0), Ordering::Relaxed);
+                        }
+                    }
+                    "dynamicBassFreq" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.dynamic_bass_freq.store(val.clamp(40.0, 160.0), Ordering::Relaxed);
+                        }
+                    }
+
+                    // --- Studio Compressor Controls ---
+                    "toggleComp" => {
+                        let cur = state.comp_enabled.load(Ordering::Relaxed);
+                        state.comp_enabled.store(!cur, Ordering::Relaxed);
+                    }
+                    "compThreshold" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.comp_threshold_db.store(val.clamp(-50.0, 0.0), Ordering::Relaxed);
+                        }
+                    }
+                    "compRatio" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.comp_ratio.store(val.clamp(1.0, 20.0), Ordering::Relaxed);
+                        }
+                    }
+                    "compAttack" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.comp_attack_ms.store(val.clamp(0.1, 200.0), Ordering::Relaxed);
+                        }
+                    }
+                    "compRelease" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.comp_release_ms.store(val.clamp(5.0, 1500.0), Ordering::Relaxed);
+                        }
+                    }
+                    "compMakeup" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.comp_makeup_gain_db.store(val.clamp(0.0, 24.0), Ordering::Relaxed);
+                        }
+                    }
+
+                    // --- Convolver Controls ---
+                    "toggleConvolver" => {
+                        let cur = state.convolver_enabled.load(Ordering::Relaxed);
+                        state.convolver_enabled.store(!cur, Ordering::Relaxed);
+                    }
+                    "convolverProfile" => {
+                        if let Ok(val) = v.parse::<i32>() {
+                            state.convolver_profile.store(val.clamp(0, 3), Ordering::Relaxed);
+                        }
+                    }
+                    "convolverWetDry" => {
+                        if let Ok(val) = v.parse::<f32>() {
+                            state.convolver_wet_dry.store(val.clamp(0.0, 1.0), Ordering::Relaxed);
+                        }
+                    }
+
                     "reset" => {
                         state.crossover_freq.store(100.0, Ordering::Relaxed);
                         state.satellite_hp_bypass.store(false, Ordering::Relaxed);
@@ -192,6 +309,13 @@ fn handle_client(mut stream: TcpStream, state: Arc<DspState>, html: &'static str
                         state.woofer_knee_q.store(0.7071, Ordering::Relaxed);
                         state.woofer_curve_profile.store(1, Ordering::Relaxed);
                         state.woofer_eq_gain_db.store(6.0, Ordering::Relaxed);
+                        for i in 0..10 {
+                            state.eq_bands[i].store(0.0, Ordering::Relaxed);
+                        }
+                        state.dynamic_bass_intensity.store(0.45, Ordering::Relaxed);
+                        state.comp_threshold_db.store(-16.0, Ordering::Relaxed);
+                        state.comp_ratio.store(3.0, Ordering::Relaxed);
+                        state.convolver_enabled.store(false, Ordering::Relaxed);
                     }
                     _ => {}
                 }

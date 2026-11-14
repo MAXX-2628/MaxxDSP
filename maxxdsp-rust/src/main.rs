@@ -12,7 +12,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use dsp::{CrossoverOrder, LinkwitzRileyCrossover, PeakLimiter};
+use dsp::{
+    Convolver, CrossoverOrder, DynamicBass, DynamicsCompressor, LinkwitzRileyCrossover,
+    ParametricEq, PeakLimiter, NUM_EQ_BANDS,
+};
 use state::DspState;
 
 const LANDR_UI_HTML: &str = include_str!("../../tools/aux_router/web/index.html");
@@ -36,16 +39,21 @@ fn main() {
     // Auto-launch LANDR Pro Studio Desktop Window via Edge App Mode
     let edge_url = format!("--app=http://localhost:{}/", port);
     let _ = Command::new("msedge.exe")
-        .args(&[&edge_url, "--window-size=1180,820"])
+        .args(&[&edge_url, "--window-size=1200,860"])
         .spawn();
 
     println!("[UI] Launched MaxxDSP Studio Pro Desktop App Window.\n");
 
-    // Rust Audio Real-Time DSP Processing Thread (48 kHz simulated loop)
+    // Rust Audio Real-Time DSP Processing Thread (48 kHz master DSP chain)
     let dsp_state = Arc::clone(&state);
     thread::spawn(move || {
         let sample_rate = 48000.0f32;
+
+        let mut parametric_eq = ParametricEq::new(sample_rate);
+        let mut dynamic_bass = DynamicBass::new(sample_rate);
+        let mut convolver = Convolver::new(sample_rate);
         let mut crossover = LinkwitzRileyCrossover::new();
+        let mut compressor = DynamicsCompressor::new(sample_rate);
         let mut limiter_aux1 = PeakLimiter::new(sample_rate, -0.1, 1.0, 90.0);
         let mut limiter_aux2 = PeakLimiter::new(sample_rate, -0.1, 1.0, 150.0);
 
@@ -53,6 +61,37 @@ fn main() {
         let frames = 256;
 
         loop {
+            // 1. Sync 10-Band EQ parameters
+            let eq_on = dsp_state.eq_enabled.load(Ordering::Relaxed);
+            parametric_eq.enabled = eq_on;
+            for i in 0..NUM_EQ_BANDS {
+                let g = dsp_state.eq_bands[i].load(Ordering::Relaxed);
+                if (parametric_eq.bands[i].gain_db - g).abs() > 0.05 {
+                    parametric_eq.set_band_gain(i, g);
+                }
+            }
+
+            // 2. Sync Dynamic Bass parameters
+            let dyn_bass_on = dsp_state.dynamic_bass_enabled.load(Ordering::Relaxed);
+            let dyn_bass_int = dsp_state.dynamic_bass_intensity.load(Ordering::Relaxed);
+            let dyn_bass_freq = dsp_state.dynamic_bass_freq.load(Ordering::Relaxed);
+            dynamic_bass.enabled = dyn_bass_on;
+            dynamic_bass.intensity = dyn_bass_int;
+            if (dynamic_bass.frequency - dyn_bass_freq).abs() > 0.5 {
+                dynamic_bass.set_parameters(dyn_bass_freq, dyn_bass_int);
+            }
+
+            // 3. Sync Convolver parameters
+            let conv_on = dsp_state.convolver_enabled.load(Ordering::Relaxed);
+            let conv_prof = dsp_state.convolver_profile.load(Ordering::Relaxed) as usize;
+            let conv_mix = dsp_state.convolver_wet_dry.load(Ordering::Relaxed);
+            convolver.enabled = conv_on;
+            convolver.wet_dry = conv_mix;
+            if convolver.ir_profile != conv_prof {
+                convolver.set_profile(conv_prof);
+            }
+
+            // 4. Sync Crossover parameters
             let fc = dsp_state.crossover_freq.load(Ordering::Relaxed);
             let slope = dsp_state.woofer_slope_order.load(Ordering::Relaxed);
             let knee_q = dsp_state.woofer_knee_q.load(Ordering::Relaxed);
@@ -77,28 +116,58 @@ fn main() {
                 sat_bypass || !active,
             );
 
+            // 5. Sync Compressor parameters
+            let comp_on = dsp_state.comp_enabled.load(Ordering::Relaxed);
+            let comp_thresh = dsp_state.comp_threshold_db.load(Ordering::Relaxed);
+            let comp_ratio = dsp_state.comp_ratio.load(Ordering::Relaxed);
+            let comp_att = dsp_state.comp_attack_ms.load(Ordering::Relaxed);
+            let comp_rel = dsp_state.comp_release_ms.load(Ordering::Relaxed);
+            let comp_makeup = dsp_state.comp_makeup_gain_db.load(Ordering::Relaxed);
+            compressor.enabled = comp_on;
+            compressor.set_parameters(comp_thresh, comp_ratio, comp_att, comp_rel, 6.0, comp_makeup);
+
             let mut peak_in = 0.0f32;
             let mut peak_aux1 = 0.0f32;
             let mut peak_aux2 = 0.0f32;
+            let mut max_gr_db = 0.0f32;
 
             for _ in 0..frames {
-                // Synthesize 50 Hz sub-bass + 800 Hz high test tone
+                // Generate simulated multi-frequency audio (deep 45Hz sub, 120Hz bass punch, 1kHz vocals, 8kHz cymbal)
                 let t = phase / sample_rate;
-                let sub = 0.40 * (2.0 * PI * 50.0 * t).sin();
-                let high = 0.20 * (2.0 * PI * 800.0 * t).sin();
-                let sample_in = sub + high;
+                let sub = 0.35 * (2.0 * PI * 45.0 * t).sin();
+                let punch = 0.25 * (2.0 * PI * 120.0 * t).sin();
+                let mid = 0.20 * (2.0 * PI * 1000.0 * t).sin();
+                let high = 0.15 * (2.0 * PI * 8000.0 * t).sin();
+                let sample_raw = sub + punch + mid + high;
+
                 phase += 1.0;
                 if phase > sample_rate {
                     phase -= sample_rate;
                 }
 
-                let (mut low, high_out) = crossover.process_sample(sample_in);
+                // Stage 1: 10-Band Parametric Equalizer
+                let sample_eq = parametric_eq.process_sample(sample_raw);
+
+                // Stage 2: Dynamic Psychoacoustic Bass Enhancer
+                let sample_bass = dynamic_bass.process_sample(sample_eq);
+
+                // Stage 3: Acoustic Room Convolver
+                let sample_conv = convolver.process_sample(sample_bass);
+
+                // Stage 4: Linkwitz-Riley Crossover (Splits Satellite highs and Woofer bass)
+                let (mut low, high_out) = crossover.process_sample(sample_conv);
                 low *= woofer_gain;
 
-                let sat_limited = limiter_aux1.process_sample(high_out);
-                let woofer_limited = limiter_aux2.process_sample(low);
+                // Stage 5: Studio Dynamics Compressor
+                let (comp_sat, _) = compressor.process_sample(high_out);
+                let (comp_woofer, gr_db) = compressor.process_sample(low);
+                max_gr_db = max_gr_db.min(gr_db);
 
-                peak_in = peak_in.max(sample_in.abs());
+                // Stage 6: True-Peak Brickwall Limiter + Soft Saturation
+                let sat_limited = limiter_aux1.process_sample(comp_sat);
+                let woofer_limited = limiter_aux2.process_sample(comp_woofer);
+
+                peak_in = peak_in.max(sample_raw.abs());
                 peak_aux1 = peak_aux1.max(sat_limited.abs());
                 peak_aux2 = peak_aux2.max(woofer_limited.abs());
             }
@@ -114,13 +183,15 @@ fn main() {
             dsp_state.meter_in.store(to_db(peak_in), Ordering::Relaxed);
             dsp_state.meter_aux1.store(to_db(peak_aux1), Ordering::Relaxed);
             dsp_state.meter_aux2.store(to_db(peak_aux2), Ordering::Relaxed);
+            dsp_state.meter_comp_gr.store(max_gr_db, Ordering::Relaxed);
 
             thread::sleep(Duration::from_millis(5));
         }
     });
 
     println!("------------------------------------------------------------------------");
-    println!("MaxxDSP Studio Pro (Rust) is running.");
+    println!("MaxxDSP Studio Pro (Rust Engine v2.0) is active.");
+    println!("Pipeline: 10-Band EQ -> Dynamic Bass -> Convolver -> Crossover -> Comp -> Limiter");
     println!("Press Ctrl+C to terminate cleanly.");
     println!("------------------------------------------------------------------------");
 

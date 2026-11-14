@@ -5,7 +5,7 @@ pub struct AtomicF32 {
 }
 
 impl AtomicF32 {
-    pub fn new(val: f32) -> Self {
+    pub const fn new(val: f32) -> Self {
         Self {
             bits: AtomicI32::new(val.to_bits() as i32),
         }
@@ -40,6 +40,32 @@ pub struct DspState {
     pub woofer_eq_gain_db: AtomicF32,
     pub woofer_eq_freq: AtomicF32,
     pub woofer_eq_q: AtomicF32,
+
+    // --- Modern Git-Inspired DSP Extensions ---
+    // 10-Band Parametric Equalizer
+    pub eq_enabled: AtomicBool,
+    pub eq_bands: [AtomicF32; 10],
+
+    // Psychoacoustic Dynamic Bass Enhancer (MaxxBass style)
+    pub dynamic_bass_enabled: AtomicBool,
+    pub dynamic_bass_intensity: AtomicF32,
+    pub dynamic_bass_freq: AtomicF32,
+
+    // Studio Dynamics Compressor & Limiter
+    pub comp_enabled: AtomicBool,
+    pub comp_threshold_db: AtomicF32,
+    pub comp_ratio: AtomicF32,
+    pub comp_attack_ms: AtomicF32,
+    pub comp_release_ms: AtomicF32,
+    pub comp_makeup_gain_db: AtomicF32,
+    pub meter_comp_gr: AtomicF32,
+
+    // Acoustic Room Convolver / IR Engine
+    pub convolver_enabled: AtomicBool,
+    pub convolver_profile: AtomicI32,
+    pub convolver_wet_dry: AtomicF32,
+
+    // Real-Time Telemetry Meters
     pub meter_in: AtomicF32,
     pub meter_aux1: AtomicF32,
     pub meter_aux2: AtomicF32,
@@ -65,6 +91,42 @@ impl Default for DspState {
             woofer_eq_gain_db: AtomicF32::new(6.0),
             woofer_eq_freq: AtomicF32::new(75.0),
             woofer_eq_q: AtomicF32::new(0.7071),
+
+            // 10-Band EQ Defaults (Flat 0.0 dB)
+            eq_enabled: AtomicBool::new(true),
+            eq_bands: [
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+                AtomicF32::new(0.0),
+            ],
+
+            // Dynamic Bass Enhancer Defaults
+            dynamic_bass_enabled: AtomicBool::new(true),
+            dynamic_bass_intensity: AtomicF32::new(0.45),
+            dynamic_bass_freq: AtomicF32::new(75.0),
+
+            // Studio Compressor Defaults
+            comp_enabled: AtomicBool::new(true),
+            comp_threshold_db: AtomicF32::new(-16.0),
+            comp_ratio: AtomicF32::new(3.0),
+            comp_attack_ms: AtomicF32::new(12.0),
+            comp_release_ms: AtomicF32::new(140.0),
+            comp_makeup_gain_db: AtomicF32::new(2.5),
+            meter_comp_gr: AtomicF32::new(0.0),
+
+            // Convolver Defaults
+            convolver_enabled: AtomicBool::new(false),
+            convolver_profile: AtomicI32::new(0),
+            convolver_wet_dry: AtomicF32::new(0.20),
+
+            // Meters
             meter_in: AtomicF32::new(-60.0),
             meter_aux1: AtomicF32::new(-60.0),
             meter_aux2: AtomicF32::new(-60.0),

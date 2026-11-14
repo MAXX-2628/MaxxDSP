@@ -176,6 +176,7 @@ add_executable(maxxdsp_tests
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
+    tests/dsp/Test_MasteringExtensions.cpp
     tests/dsp/Test_StabilitySoak.cpp
 )
 
