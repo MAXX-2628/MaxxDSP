@@ -66,3 +66,25 @@ fn test_convolver_profiles() {
     let out = conv.process_sample(1.0);
     assert!(out.is_finite());
 }
+
+#[test]
+fn test_fractional_resampler_48k_to_192k() {
+    use maxxdsp_rust::audio::FractionalResampler;
+    let mut resampler = FractionalResampler::new(48000, 192000, 2);
+
+    let in_frames = 480;
+    let out_frames = in_frames * 4;
+    let mut input = vec![0.0f32; in_frames * 2];
+    for f in 0..in_frames {
+        let t = f as f32 / 48000.0;
+        let s = (2.0 * std::f32::consts::PI * 1000.0 * t).sin();
+        input[f * 2 + 0] = s;
+        input[f * 2 + 1] = s;
+    }
+
+    let mut output = vec![0.0f32; out_frames * 2];
+    resampler.process(&input, in_frames, &mut output, out_frames, 0.0);
+
+    let max_peak = output.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
+    assert!((max_peak - 1.0).abs() < 0.05);
+}

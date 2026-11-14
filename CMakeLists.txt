@@ -167,6 +167,7 @@ set_project_warnings(maxxdsp_aux_router)
 add_executable(maxxdsp_tests
     tests/main.cpp
     tests/unit/Test_RingBuffer.cpp
+    tests/unit/Test_Resampler.cpp
     tests/unit/Test_ChannelMatrix.cpp
     tests/unit/Test_DeviceEnumerator.cpp
     tests/unit/Test_WasapiClients.cpp

@@ -97,8 +97,22 @@ fn main() {
             let knee_q = dsp_state.woofer_knee_q.load(Ordering::Relaxed);
             let sat_bypass = dsp_state.satellite_hp_bypass.load(Ordering::Relaxed);
             let active = dsp_state.crossover_active.load(Ordering::Relaxed);
+            let master_gain_db = dsp_state.master_gain_db.load(Ordering::Relaxed);
+            let master_gain = 10.0f32.powf(master_gain_db / 20.0);
+
+            let aux1_gain_db = dsp_state.aux1_gain_db.load(Ordering::Relaxed);
+            let sat_gain = if dsp_state.aux1_muted.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                10.0f32.powf(aux1_gain_db / 20.0) * master_gain
+            };
+
             let woofer_gain_db = dsp_state.woofer_gain_db.load(Ordering::Relaxed);
-            let woofer_gain = 10.0f32.powf(woofer_gain_db / 20.0);
+            let woofer_gain = if dsp_state.aux2_muted.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                10.0f32.powf(woofer_gain_db / 20.0) * master_gain
+            };
 
             let order = match slope {
                 2 => CrossoverOrder::SecondOrder,
@@ -155,7 +169,8 @@ fn main() {
                 let sample_conv = convolver.process_sample(sample_bass);
 
                 // Stage 4: Linkwitz-Riley Crossover (Splits Satellite highs and Woofer bass)
-                let (mut low, high_out) = crossover.process_sample(sample_conv);
+                let (mut low, mut high_out) = crossover.process_sample(sample_conv);
+                high_out *= sat_gain;
                 low *= woofer_gain;
 
                 // Stage 5: Studio Dynamics Compressor

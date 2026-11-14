@@ -8,6 +8,7 @@
 #include "../../src/device/WasapiPlaybackClient.hpp"
 #include "../../src/device/WasapiCaptureClient.hpp"
 #include "../../src/audio_core/RingBuffer.hpp"
+#include "../../src/audio_core/Resampler.hpp"
 #include "../../src/dsp/Crossover.hpp"
 #include "../../src/dsp/BiquadFilter.hpp"
 #include "../../src/dsp/Limiter.hpp"
@@ -277,6 +278,7 @@ int main(int argc, char* argv[]) {
     std::atomic<bool> aux2Muted{false};
     std::atomic<float> aux1GainDb{0.0f}; // Satellites gain
     std::atomic<float> aux2GainDb{std::clamp(initialWooferGain, -40.0f, 30.0f)}; // Woofer Bass gain trim (-40 dB to +30 dB)
+    std::atomic<float> masterGainDb{0.0f}; // Master Volume trim (-40 dB to +6 dB)
     std::atomic<float> bassBoostDb{0.0f}; // 0 dB, +6 dB, +12 dB, +18 dB sub-bass punch
     std::atomic<float> bassBoostFreq{60.0f}; // Sub-bass punch center frequency (Hz)
     std::atomic<bool> phaseInvert{false}; // Subwoofer phase inversion (0° vs 180°)
@@ -374,12 +376,18 @@ int main(int argc, char* argv[]) {
     meterAux1.configure(sampleRate);
     meterAux2.configure(sampleRate);
 
-    // Ring buffers (SPSC - Single Producer, Single Consumer)
-    audio::SpscRingBuffer<float> ringAux1(65536);
-    audio::SpscRingBuffer<float> ringAux2(65536);
+    // Resamplers for arbitrary endpoint sample rates (e.g. 48kHz -> 192kHz Realtek Audio)
+    audio::FractionalResampler resamplerAux1;
+    audio::FractionalResampler resamplerAux2;
+    resamplerAux1.configure(static_cast<uint32_t>(sampleRate), clientAux1.sampleRate(), 2);
+    resamplerAux2.configure(static_cast<uint32_t>(sampleRate), clientAux2.sampleRate(), 2);
 
-    // Pre-fill ring buffers with a 40ms safety cushion (3840 samples) to prevent buffer underrun chatter
-    std::vector<float> prefillCushion(3840, 0.0f);
+    // Ring buffers (SPSC - Single Producer, Single Consumer) with 131,072 power-of-two capacity
+    audio::SpscRingBuffer<float> ringAux1(131072);
+    audio::SpscRingBuffer<float> ringAux2(131072);
+
+    // Pre-fill ring buffers with an 80ms safety cushion (7680 samples) to prevent buffer underrun chatter
+    std::vector<float> prefillCushion(7680, 0.0f);
     ringAux1.write(prefillCushion.data(), prefillCushion.size());
     ringAux2.write(prefillCushion.data(), prefillCushion.size());
 
@@ -408,12 +416,13 @@ int main(int argc, char* argv[]) {
         const float punchDb = bassBoostDb.load(std::memory_order_relaxed);
         const bool enableRumbleFilter = antiRumbleActive.load(std::memory_order_relaxed);
 
+        const float masterGain = std::pow(10.0f, masterGainDb.load(std::memory_order_relaxed) / 20.0f);
         const float satGain = aux1Muted.load(std::memory_order_relaxed) ? 0.0f :
-            std::pow(10.0f, aux1GainDb.load(std::memory_order_relaxed) / 20.0f);
+            std::pow(10.0f, aux1GainDb.load(std::memory_order_relaxed) / 20.0f) * masterGain;
 
         // Woofer gain: full dynamic range up to +30 dB
         const float wooferGain = aux2Muted.load(std::memory_order_relaxed) ? 0.0f :
-            std::pow(10.0f, aux2GainDb.load(std::memory_order_relaxed) / 20.0f);
+            std::pow(10.0f, aux2GainDb.load(std::memory_order_relaxed) / 20.0f) * masterGain;
 
         meterIn.processBlock(inInterleaved, frames * 2);
         totalInputFrames.fetch_add(frames, std::memory_order_relaxed);
@@ -523,31 +532,82 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    // AUX 1 Playback Worker Callback
-    std::vector<float> renderStagingAux1(MAX_BLOCK * 2, 0.0f);
+    // AUX 1 Playback Worker Callback (with Fractional Resampler to endpoint native rate)
+    std::vector<float> resampleInAux1(16384, 0.0f);
+    std::vector<float> resampleOutAux1(16384, 0.0f);
     clientAux1.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
-        const size_t needed = frameCount * chCount;
-        if (ringAux1.availableToRead() < needed) {
-            std::fill_n(output, needed, 0.0f);
+        const uint32_t outRate = clientAux1.sampleRate();
+        const double ratio = static_cast<double>(sampleRate) / static_cast<double>(outRate);
+        const size_t inFramesNeeded = static_cast<size_t>(std::ceil(frameCount * ratio)) + 4;
+        const size_t inSamplesNeeded = inFramesNeeded * chCount;
+
+        if (ringAux1.availableToRead() < inSamplesNeeded) {
+            std::fill_n(output, frameCount * chCount, 0.0f);
             return;
         }
-        ringAux1.read(renderStagingAux1.data(), needed);
-        for (size_t s = 0; s < needed; ++s) {
-            output[s] = limiterAux1.processSample(renderStagingAux1[s]);
+
+        if (inSamplesNeeded > resampleInAux1.size()) {
+            resampleInAux1.resize(inSamplesNeeded * 2);
+        }
+        ringAux1.read(resampleInAux1.data(), inSamplesNeeded);
+
+        const size_t outSamples = frameCount * chCount;
+        if (outSamples > resampleOutAux1.size()) {
+            resampleOutAux1.resize(outSamples * 2);
+        }
+
+        // Adaptive drift compensation: target ~7680 samples cushion
+        const size_t avail = ringAux1.availableToRead();
+        double drift = 0.0;
+        if (avail > 14000) {
+            drift = 0.0008;
+        } else if (avail < 2500) {
+            drift = -0.0008;
+        }
+
+        resamplerAux1.process(resampleInAux1.data(), inFramesNeeded, resampleOutAux1.data(), frameCount, drift);
+
+        for (size_t s = 0; s < outSamples; ++s) {
+            output[s] = limiterAux1.processSample(resampleOutAux1[s]);
         }
     });
 
-    // AUX 2 Playback Worker Callback (Woofer Bass Only)
-    std::vector<float> renderStagingAux2(MAX_BLOCK * 2, 0.0f);
+    // AUX 2 Playback Worker Callback (Woofer Bass Only with Fractional Resampler)
+    std::vector<float> resampleInAux2(16384, 0.0f);
+    std::vector<float> resampleOutAux2(16384, 0.0f);
     clientAux2.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
-        const size_t needed = frameCount * chCount;
-        if (ringAux2.availableToRead() < needed) {
-            std::fill_n(output, needed, 0.0f);
+        const uint32_t outRate = clientAux2.sampleRate();
+        const double ratio = static_cast<double>(sampleRate) / static_cast<double>(outRate);
+        const size_t inFramesNeeded = static_cast<size_t>(std::ceil(frameCount * ratio)) + 4;
+        const size_t inSamplesNeeded = inFramesNeeded * chCount;
+
+        if (ringAux2.availableToRead() < inSamplesNeeded) {
+            std::fill_n(output, frameCount * chCount, 0.0f);
             return;
         }
-        ringAux2.read(renderStagingAux2.data(), needed);
-        for (size_t s = 0; s < needed; ++s) {
-            output[s] = limiterAux2.processSample(renderStagingAux2[s]);
+
+        if (inSamplesNeeded > resampleInAux2.size()) {
+            resampleInAux2.resize(inSamplesNeeded * 2);
+        }
+        ringAux2.read(resampleInAux2.data(), inSamplesNeeded);
+
+        const size_t outSamples = frameCount * chCount;
+        if (outSamples > resampleOutAux2.size()) {
+            resampleOutAux2.resize(outSamples * 2);
+        }
+
+        const size_t avail = ringAux2.availableToRead();
+        double drift = 0.0;
+        if (avail > 14000) {
+            drift = 0.0008;
+        } else if (avail < 2500) {
+            drift = -0.0008;
+        }
+
+        resamplerAux2.process(resampleInAux2.data(), inFramesNeeded, resampleOutAux2.data(), frameCount, drift);
+
+        for (size_t s = 0; s < outSamples; ++s) {
+            output[s] = limiterAux2.processSample(resampleOutAux2[s]);
         }
     });
 
@@ -636,8 +696,13 @@ int main(int argc, char* argv[]) {
                  << ",\"bassBoostDb\":" << bassBoostDb.load(std::memory_order_relaxed)
                  << ",\"aux1GainDb\":" << aux1GainDb.load(std::memory_order_relaxed)
                  << ",\"aux2GainDb\":" << aux2GainDb.load(std::memory_order_relaxed)
+                 << ",\"masterGainDb\":" << masterGainDb.load(std::memory_order_relaxed)
                  << ",\"aux1Muted\":" << (aux1Muted.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"aux2Muted\":" << (aux2Muted.load(std::memory_order_relaxed) ? "true" : "false")
+                 << ",\"aux1SampleRate\":" << clientAux1.sampleRate()
+                 << ",\"aux2SampleRate\":" << clientAux2.sampleRate()
+                 << ",\"aux1Underruns\":" << clientAux1.underrunCount()
+                 << ",\"aux2Underruns\":" << clientAux2.underrunCount()
                  << ",\"phaseInvert\":" << (phaseInvert.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"useTestTone\":" << (useTestTone.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"routingMode\":" << static_cast<int>(routingMode.load(std::memory_order_relaxed))
@@ -736,6 +801,42 @@ int main(int argc, char* argv[]) {
             if (!cWooferGain.empty()) {
                 float g = std::clamp(std::stof(cWooferGain), -40.0f, 30.0f);
                 aux2GainDb.store(g);
+                aux2Muted.store(false);
+            }
+
+            std::string cAux1Gain = parseParam("aux1GainDb");
+            if (!cAux1Gain.empty()) {
+                float g = std::clamp(std::stof(cAux1Gain), -40.0f, 12.0f);
+                aux1GainDb.store(g);
+                aux1Muted.store(false);
+            }
+
+            std::string cMasterGain = parseParam("masterGainDb");
+            if (!cMasterGain.empty()) {
+                float g = std::clamp(std::stof(cMasterGain), -40.0f, 6.0f);
+                masterGainDb.store(g);
+            }
+
+            if (!parseParam("toggleAux1Mute").empty()) {
+                aux1Muted.store(!aux1Muted.load());
+            }
+
+            if (!parseParam("toggleAux2Mute").empty() || !parseParam("toggleWooferMute").empty()) {
+                aux2Muted.store(!aux2Muted.load());
+            }
+
+            if (!parseParam("soloAux1").empty()) {
+                aux1Muted.store(false);
+                aux2Muted.store(true);
+            }
+
+            if (!parseParam("soloAux2").empty()) {
+                aux1Muted.store(true);
+                aux2Muted.store(false);
+            }
+
+            if (!parseParam("unmuteAll").empty()) {
+                aux1Muted.store(false);
                 aux2Muted.store(false);
             }
 
@@ -876,6 +977,9 @@ int main(int argc, char* argv[]) {
 
                 clientAux1.initialize(allDevices[aux1RawIdx].id);
                 clientAux2.initialize(allDevices[aux2RawIdx].id);
+
+                resamplerAux1.configure(static_cast<uint32_t>(sampleRate), clientAux1.sampleRate(), 2);
+                resamplerAux2.configure(static_cast<uint32_t>(sampleRate), clientAux2.sampleRate(), 2);
 
                 ringAux1.reset();
                 ringAux2.reset();
