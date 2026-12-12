@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@ constexpr wchar_t kMainClass[] = L"MaxxDspControlWindow";
 constexpr wchar_t kPageClass[] = L"MaxxDspControlPage";
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 50;
+constexpr UINT kSmokeMsg = WM_APP + 1;
 constexpr int kClientW = 900;   // client area at 100% scale
 constexpr int kClientH = 640;
 constexpr int kHeaderH = 64;
@@ -60,6 +62,7 @@ public:
         ShowWindow(hwnd_, SW_SHOWNORMAL);
         UpdateWindow(hwnd_);
         SetTimer(hwnd_, kTimerId, kTimerMs, nullptr);
+        if (opt_.smoke) PostMessageW(hwnd_, kSmokeMsg, 0, 0);
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -461,6 +464,199 @@ private:
         }
     }
 
+    // ---- --ui-smoke: drives every control through real window messages and checks the engine's answer ----
+    int smokeChecks_ = 0;
+    std::vector<std::string> smokeFails_;
+    std::vector<std::pair<int, int>> smokeTouched_; // (Binding::Kind, id) of every binding exercised
+
+    void expect(bool ok, const std::string& what) {
+        ++smokeChecks_;
+        if (!ok) smokeFails_.push_back(what);
+    }
+    void touch(Binding::Kind k, int id) { smokeTouched_.emplace_back(static_cast<int>(k), id); }
+    // Lets the window's own timer (and so the engine tick) run for ms milliseconds.
+    void pump(int ms) {
+        const DWORD end = GetTickCount() + static_cast<DWORD>(ms);
+        while (IsWindow(hwnd_) && static_cast<int>(end - GetTickCount()) > 0) {
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
+        }
+    }
+    void smokeSetSlider(Ctl c, int pos) {
+        HWND tb = findControl(c);
+        if (!tb) return;
+        SendMessageW(tb, TBM_SETPOS, TRUE, isVertical(tb) ? sliderMax(c) - pos : pos);
+        SendMessageW(hwnd_, WM_HSCROLL, MAKEWPARAM(SB_THUMBPOSITION, 0), reinterpret_cast<LPARAM>(tb));
+        touch(Binding::Slider, static_cast<int>(c));
+    }
+    bool smokeSelectCombo(int id, int data) {
+        HWND cb = findBinding(Binding::Combo, id);
+        if (!cb) return false;
+        const int n = static_cast<int>(SendMessageW(cb, CB_GETCOUNT, 0, 0));
+        for (int i = 0; i < n; ++i) {
+            if (static_cast<int>(SendMessageW(cb, CB_GETITEMDATA, static_cast<WPARAM>(i), 0)) == data) {
+                SendMessageW(cb, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
+                SendMessageW(hwnd_, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), reinterpret_cast<LPARAM>(cb));
+                touch(Binding::Combo, id);
+                return true;
+            }
+        }
+        return false;
+    }
+    bool smokeClick(int id) {
+        HWND b = GetDlgItem(pages_[0], id);
+        for (HWND p : pages_) if (!b) b = GetDlgItem(p, id);
+        if (!b) return false;
+        SendMessageW(b, BM_CLICK, 0, 0);
+        return true;
+    }
+    Snapshot snap() { return rc_.status(); }
+    bool closeTo(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
+
+    // Every child of every page must lie inside its page, and its text must fit its box.
+    void smokeLayout(int dpi) {
+        applyDpi(dpi);
+        const std::string tag = "@" + std::to_string(dpi) + "dpi ";
+        // The intended client size, not the real one: Windows caps a window at the screen size, and a 192 % window
+        // is taller than a 1080p screen.
+        const RECT cr{0, 0, px(kClientW), px(kClientH)};
+        HDC dc = GetDC(hwnd_);
+        HGDIOBJ oldFont = SelectObject(dc, font_);
+        for (int pi = 0; pi < kTabCount; ++pi) {
+            const HWND page = pages_[static_cast<size_t>(pi)];
+            RECT pr;
+            GetClientRect(page, &pr);
+            RECT pw;
+            GetWindowRect(page, &pw);
+            MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&pw), 2);
+            expect(pw.left >= 0 && pw.top >= 0 && pw.right <= cr.right && pw.bottom <= cr.bottom, tag + "page " + std::to_string(pi) + " outside window");
+            for (HWND c = GetWindow(page, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+                RECT r;
+                GetWindowRect(c, &r);
+                MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&r), 2);
+                wchar_t cls[32] = {}, txt[160] = {};
+                GetClassNameW(c, cls, 32);
+                GetWindowTextW(c, txt, 160);
+                const std::string name = tag + "tab " + std::to_string(pi) + " control id " + std::to_string(GetDlgCtrlID(c));
+                expect(r.left >= 0 && r.top >= 0 && r.right <= pr.right && r.bottom <= pr.bottom, name + " is clipped by its page");
+                const std::wstring k = cls;
+                const int len = static_cast<int>(wcslen(txt));
+                if (len == 0 || (k != L"Static" && k != L"Button")) continue;
+                SIZE sz{};
+                GetTextExtentPoint32W(dc, txt, len, &sz);
+                const LONG style = static_cast<LONG>(GetWindowLongPtrW(c, GWL_STYLE)) & BS_TYPEMASK;
+                const bool box = k == L"Button" && (style == BS_AUTOCHECKBOX || style == BS_CHECKBOX);
+                const int pad = k == L"Static" ? 0 : (box ? px(22) : px(16));
+                expect(sz.cx + pad <= r.right - r.left, name + " text '" + std::string(widenBack(txt)) + "' does not fit");
+            }
+        }
+        SelectObject(dc, oldFont);
+        ReleaseDC(hwnd_, dc);
+    }
+    static std::string widenBack(const wchar_t* w) {
+        char b[200] = {};
+        WideCharToMultiByte(CP_UTF8, 0, w, -1, b, 199, nullptr, nullptr);
+        return b;
+    }
+
+    void runSmoke() {
+        refresh();
+        const int startDpi = currentDpi();
+
+        // 1. every slider: move it to a position that is not the default, see the engine follow
+        for (int i = 0; i < static_cast<int>(Ctl::Count); ++i) {
+            const Ctl c = static_cast<Ctl>(i);
+            const Spec& s = spec(c);
+            int pos = sliderMax(c) / 4;
+            if (pos == sliderPos(c, s.def)) pos = sliderMax(c) * 3 / 4;
+            if (!findControl(c)) { expect(false, std::string("no slider for ") + s.label); continue; }
+            smokeSetSlider(c, pos);
+            const float want = valueFromPos(c, pos);
+            expect(closeTo(snapshotValue(snap(), c), want, s.step), std::string("slider ") + s.label + " did not reach the engine");
+        }
+        // 2. every checkbox: click on, then back
+        for (int i = 0; i < static_cast<int>(Toggle::Count); ++i) {
+            const Toggle t = static_cast<Toggle>(i);
+            HWND cb = findControl(t);
+            if (!cb) { expect(false, "no checkbox for toggle " + std::to_string(i)); continue; }
+            refresh();
+            const bool before = snapshotToggle(snap(), t);
+            SendMessageW(cb, BM_CLICK, 0, 0);
+            expect(snapshotToggle(snap(), t) == !before, "checkbox " + std::to_string(i) + " did not flip the engine");
+            SendMessageW(cb, BM_CLICK, 0, 0);
+            expect(snapshotToggle(snap(), t) == before, "checkbox " + std::to_string(i) + " did not flip back");
+            touch(Binding::Check, i);
+        }
+        // 3. combos and buttons
+        for (int m = 0; m < 5; ++m) {
+            expect(smokeSelectCombo(kModeCombo, m) && snap().routingMode == m, "routing mode " + std::to_string(m));
+        }
+        for (int o : {2, 4, 8}) expect(smokeSelectCombo(kSlopeCombo, o) && snap().wooferSlopeOrder == o, "slope " + std::to_string(o));
+        for (int p : {1, 2, 3, 0, 4}) expect(smokeSelectCombo(kProfileCombo, p) && snap().wooferProfile == p, "woofer curve " + std::to_string(p));
+        smokeSelectCombo(kProfileCombo, 3);
+        expect(closeTo(snapshotValue(snap(), Ctl::WooferEqFreq), 42.0f, 0.5f), "Deep Sub curve did not load its EQ");
+        for (int p = 0; p < 4; ++p) expect(smokeSelectCombo(kConvProfileCombo, p) && snap().convolverProfile == p, "convolver profile " + std::to_string(p));
+
+        expect(smokeClick(kEqPresetBase + 4), "Electronic Club button");
+        expect(closeTo(snapshotValue(snap(), Ctl::EqBand0), 6.0f, 0.01f), "Electronic Club preset did not reach the EQ");
+        expect(smokeClick(kEqPresetBase), "Flat button");
+        expect(closeTo(snapshotValue(snap(), Ctl::EqBand0), 0.0f, 0.01f), "Flat preset did not clear the EQ");
+        for (size_t i = 0; i < kCompPresets.size(); ++i) {
+            const CompPreset& p = kCompPresets[i];
+            expect(smokeClick(kCompPresetBase + static_cast<int>(i)), std::string("compressor preset button ") + p.name);
+            const Snapshot s = snap();
+            expect(closeTo(snapshotValue(s, Ctl::CompThreshold), p.threshold, 0.01f) && closeTo(snapshotValue(s, Ctl::CompRatio), p.ratio, 0.01f) &&
+                       closeTo(snapshotValue(s, Ctl::CompAttack), p.attack, 0.01f) && closeTo(snapshotValue(s, Ctl::CompRelease), p.release, 0.01f) &&
+                       closeTo(snapshotValue(s, Ctl::CompMakeup), p.makeup, 0.01f),
+                   std::string("compressor preset ") + p.name);
+        }
+        expect(smokeClick(kDynQuick), "Studio Punch button");
+        expect(closeTo(snapshotValue(snap(), Ctl::DynBassFreq), 80.0f, 0.5f) && closeTo(snapshotValue(snap(), Ctl::DynBassIntensity), 0.45f, 0.01f), "Studio Punch values");
+
+        expect(smokeClick(kSolo1), "Solo AUX 1 button");
+        expect(!snapshotToggle(snap(), Toggle::Aux1Mute) && snapshotToggle(snap(), Toggle::Aux2Mute), "Solo AUX 1");
+        expect(smokeClick(kSolo2), "Solo AUX 2 button");
+        expect(snapshotToggle(snap(), Toggle::Aux1Mute) && !snapshotToggle(snap(), Toggle::Aux2Mute), "Solo AUX 2");
+        expect(smokeClick(kUnmute), "Unmute button");
+        expect(!snapshotToggle(snap(), Toggle::Aux1Mute) && !snapshotToggle(snap(), Toggle::Aux2Mute), "Unmute all");
+
+        smokeSetSlider(Ctl::Crossover, sliderMax(Ctl::Crossover) / 2);
+        expect(smokeClick(kReset), "Reset button");
+        {
+            const Snapshot s = snap();
+            expect(closeTo(snapshotValue(s, Ctl::Crossover), 100.0f, 0.5f) && closeTo(snapshotValue(s, Ctl::WooferEqGain), 6.0f, 0.5f) &&
+                       closeTo(snapshotValue(s, Ctl::Aux1Gain), 0.0f, 0.5f) && closeTo(snapshotValue(s, Ctl::CompThreshold), spec(Ctl::CompThreshold).def, 0.5f) &&
+                       s.wooferSlopeOrder == 4 && s.wooferProfile == 1,
+                   "Reset defaults did not restore the defaults");
+        }
+        // device pickers: choosing a device for both outputs reaches the engine on its next tick
+        const auto devs = rc_.devices();
+        if (!devs.empty()) {
+            const int d = devs.front().idx;
+            expect(smokeSelectCombo(kAux1Dev, d) && smokeSelectCombo(kAux2Dev, d), "device combos hold the device");
+            pump(1500);
+            expect(snap().aux1Idx == d && snap().aux2Idx == d, "device selection did not reach the engine");
+        }
+        // every control the window built was exercised by the steps above
+        for (const auto& b : bindings_) {
+            const bool hit = std::find(smokeTouched_.begin(), smokeTouched_.end(), std::make_pair(static_cast<int>(b.kind), b.id)) != smokeTouched_.end();
+            expect(hit || (devs.empty() && (b.id == kAux1Dev || b.id == kAux2Dev)), "dead control: binding kind " + std::to_string(static_cast<int>(b.kind)) + " id " + std::to_string(b.id));
+        }
+        // 4. nothing is clipped at the common Windows scale factors
+        for (int dpi : {96, 120, 144, 192}) smokeLayout(dpi);
+        applyDpi(startDpi);
+
+        if (smokeFails_.empty()) {
+            std::printf("SMOKE OK: %d checks\n", smokeChecks_);
+        } else {
+            for (const auto& f : smokeFails_) std::printf("SMOKE FAIL: %s\n", f.c_str());
+            std::printf("SMOKE FAIL: %zu of %d checks failed\n", smokeFails_.size(), smokeChecks_);
+            exitCode_ = 1;
+        }
+        std::fflush(stdout);
+    }
+
     // ---- header: four meters, double-buffered ----
     void paintHeader(HDC hdc) {
         RECT client;
@@ -549,6 +745,10 @@ private:
 
     LRESULT onMessage(HWND h, UINT m, WPARAM w, LPARAM l) {
         switch (m) {
+            case kSmokeMsg:
+                runSmoke();
+                if (IsWindow(h)) PostMessageW(h, WM_CLOSE, 0, 0);
+                return 0;
             case WM_TIMER:
                 if (w == kTimerId) {
                     if (tick_ && !tick_()) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
