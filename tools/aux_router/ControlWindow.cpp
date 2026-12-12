@@ -706,6 +706,12 @@ private:
         std::swprintf(buf, 48, L"Comp GR  %.1f dB", static_cast<double>(std::min(0.0f, last_.meterCompGr)));
         RECT tr{x, px(14), x + slotW, px(32)};
         DrawTextW(mem, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        // Which input the router listens to: our virtual device, or just whatever Windows is playing.
+        SetTextColor(mem, GetSysColor(COLOR_GRAYTEXT));
+        RECT dr{px(kMargin), px(38), px(kClientW - kMargin), px(56)};
+        DrawTextW(mem, last_.driverInstalled ? L"Virtual driver: installed"
+                                              : L"Virtual driver: not installed - capturing the Windows default device",
+                  -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         BitBlt(hdc, 0, 0, hr.right, hr.bottom, mem, 0, 0, SRCCOPY);
         SelectObject(mem, oldFont);

@@ -12,6 +12,7 @@
 #include "../../src/dsp/Limiter.hpp"
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
+#include "IngestDevice.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
 #include "ControlWindow.hpp"
@@ -81,14 +82,10 @@ int main(int argc, char* argv[]) {
     g_originalDefaultDeviceId = defaultDev.id;
 
     // 1. Locate Virtual Ingest Device (MaxxDSP Audio Device)
-    size_t ingestDeviceIdx = SIZE_MAX;
-    for (size_t i = 0; i < allDevices.size(); ++i) {
-        if (allDevices[i].friendlyName.find(L"MaxxDSP") != std::wstring::npos ||
-            allDevices[i].friendlyName.find(L"Steam Streaming Speakers") != std::wstring::npos) {
-            ingestDeviceIdx = i;
-            break;
-        }
-    }
+    std::vector<std::wstring> deviceNames;
+    for (const auto& d : allDevices) deviceNames.push_back(d.friendlyName);
+    const size_t ingestDeviceIdx = tools::findIngestIndex(deviceNames);
+    const bool driverFound = ingestDeviceIdx != SIZE_MAX && tools::isDriverName(allDevices[ingestDeviceIdx].friendlyName);
 
     if (ingestDeviceIdx == SIZE_MAX) {
         std::cerr << "[WARNING] MaxxDSP Audio Device endpoint not detected!\n";
@@ -759,7 +756,8 @@ int main(int argc, char* argv[]) {
         reconfigRequested, modules, dspMutex, updateWooferFilters, updateSubsonicFilter, updateBassPunch,
         updateAux1ToneFilters,
         [&]() { return std::array<float, 3>{meterIn.peakDb(), meterAux1.peakDb(), meterAux2.peakDb()}; },
-        [&]() { return chosenAux1; }, [&]() { return chosenAux2; }, deviceList});
+        [&]() { return chosenAux1; }, [&]() { return chosenAux2; }, deviceList,
+        [driverFound]() { return driverFound; }});
 
     std::cout << "\x1b[2J\x1b[H";
     std::string statusMsg = initialSynth ? "Source: Dual-Tone Synth (50 Hz Sub + 800 Hz Highs)" : "System active. Play YouTube/Spotify or press [T] to toggle the dual-tone test synth.";

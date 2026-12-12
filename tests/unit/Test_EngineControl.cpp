@@ -22,6 +22,7 @@ struct Rig {
     std::mutex mtx;
     std::atomic<int> nWoofer{0}, nRumble{0}, nPunch{0}, nTone{0};
     std::array<float, 3> meterVals{-12.0f, -20.0f, -30.0f};
+    std::atomic<bool> driver{false};
     EngineControl ctl;
 
     explicit Rig(std::vector<DeviceInfo> devs = {})
@@ -29,10 +30,18 @@ struct Rig {
                          rumbleFreq, punch, aux1Muted, aux2Muted, satHp, phase, tone, rumble, slope, profile, mode,
                          target1, target2, reconfig, modules, mtx,
                          [this] { ++nWoofer; }, [this] { ++nRumble; }, [this] { ++nPunch; }, [this] { ++nTone; },
-                         [this] { return meterVals; }, [] { return 1; }, [] { return 2; }, std::move(devs)}) {}
+                         [this] { return meterVals; }, [] { return 1; }, [] { return 2; }, std::move(devs),
+                         [this] { return driver.load(); }}) {}
 };
 
 } // namespace
+
+TEST(EngineControl, StatusReportsDriverState) {
+    Rig r;
+    EXPECT_FALSE(r.ctl.status().driverInstalled);
+    r.driver = true;
+    EXPECT_TRUE(r.ctl.status().driverInstalled);
+}
 
 TEST(EngineControl, SetValueClampsToSpecRange) {
     Rig r;

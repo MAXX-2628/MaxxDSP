@@ -26,6 +26,7 @@ struct Snapshot {
     int routingMode = 0, wooferSlopeOrder = 4, wooferProfile = 1, convolverProfile = 0;
     float meterIn = -100.0f, meterAux1 = -100.0f, meterAux2 = -100.0f, meterCompGr = 0.0f;
     int aux1Idx = 1, aux2Idx = 1;
+    bool driverInstalled = false; // the MaxxDSP virtual audio device is the router's input
 };
 
 inline float snapshotValue(const Snapshot& s, Ctl c) { return s.values[static_cast<size_t>(c)]; }

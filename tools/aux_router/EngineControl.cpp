@@ -54,6 +54,7 @@ Snapshot EngineControl::status() {
         const auto m = r_.meters();
         s.meterIn = m[0]; s.meterAux1 = m[1]; s.meterAux2 = m[2];
     }
+    if (r_.driverInstalled) s.driverInstalled = r_.driverInstalled();
     if (r_.chosenAux1) s.aux1Idx = r_.chosenAux1();
     if (r_.chosenAux2) s.aux2Idx = r_.chosenAux2();
     return s;

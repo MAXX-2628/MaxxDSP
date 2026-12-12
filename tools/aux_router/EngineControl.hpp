@@ -42,6 +42,7 @@ struct EngineRefs {
     std::function<std::array<float, 3>()> meters; // input, AUX 1, AUX 2 peak dB
     std::function<int()> chosenAux1, chosenAux2;
     std::vector<DeviceInfo> deviceList;
+    std::function<bool()> driverInstalled; // optional; empty = not installed
 };
 
 class EngineControl final : public RouterControl {
