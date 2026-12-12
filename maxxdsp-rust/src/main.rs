@@ -22,7 +22,7 @@ const LANDR_UI_HTML: &str = include_str!("../../tools/aux_router/web/index.html"
 
 fn main() {
     println!("========================================================================");
-    println!("        MaxxDSP Pro (Rust Engine) & Studio Control Center               ");
+    println!("   MaxxDSP Rust Simulator / UI demo (generated test signal, no audio devices)");
     println!("========================================================================\n");
 
     let state = Arc::new(DspState::default());
@@ -238,7 +238,8 @@ fn main() {
     });
 
     println!("------------------------------------------------------------------------");
-    println!("MaxxDSP Studio Pro (Rust Engine v2.0) is active.");
+    println!("MaxxDSP Rust Simulator / UI demo is active (generated test signal, no audio devices).");
+    println!("For real audio use the C++ engine: maxxdsp_aux_router.");
     println!("Pipeline: 10-Band EQ -> Dynamic Bass -> Convolver -> Crossover -> Comp -> Limiter");
     println!("Press Ctrl+C to terminate cleanly.");
     println!("------------------------------------------------------------------------");

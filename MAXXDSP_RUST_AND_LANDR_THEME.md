@@ -1,5 +1,7 @@
 # MaxxDSP Studio Pro: LANDR-Themed UI & High-Performance Rust Architecture
 
+> **Note:** the Rust engine described here is a **simulator and UI demo**. It generates its own test signal and does not open any audio device. The real engine is the C++ `maxxdsp_aux_router` (WASAPI capture and playback with the same EQ, Dynamic Bass, Compressor and Convolver modules, settings saved to `%APPDATA%\MaxxDSP\aux_router.json`).
+
 ---
 
 ## 1. Executive Summary
