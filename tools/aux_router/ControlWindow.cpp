@@ -256,6 +256,12 @@ private:
         addLabel(p, L"Woofer curve", lx, 76, 110);
         addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
                  lx + 118, 76, lw - 118);
+        std::vector<std::pair<std::wstring, int>> outs;
+        for (const auto& d : rc_.devices()) outs.emplace_back(widen(d.name) + (d.isDefault ? L" (default)" : L""), d.idx);
+        addLabel(p, L"AUX 1 output", rx, 12, 110);
+        addCombo(p, kAux1Dev, outs, rx + 118, 12, rw - 118);
+        addLabel(p, L"AUX 2 output", rx, 44, 110);
+        addCombo(p, kAux2Dev, outs, rx + 118, 44, rw - 118);
         int y = 118;
         for (Ctl c : {Ctl::Crossover, Ctl::WooferKneeQ, Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ, Ctl::WooferGain,
                       Ctl::BassBoost, Ctl::AntiRumbleFreq}) {
@@ -278,6 +284,7 @@ private:
         addButton(p, kSolo1, L"Solo AUX 1", rx, y + 100, 120);
         addButton(p, kSolo2, L"Solo AUX 2", rx + 130, y + 100, 120);
         addButton(p, kUnmute, L"Unmute all", rx + 260, y + 100, 120);
+        addButton(p, kReset, L"Reset defaults", rx, y + 150, 160);
     }
     void buildEqPage(HWND p) {
         addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 12, 300);
@@ -375,6 +382,8 @@ private:
             case kSlopeCombo: return s.wooferSlopeOrder;
             case kProfileCombo: return s.wooferProfile;
             case kConvProfileCombo: return s.convolverProfile;
+            case kAux1Dev: return s.aux1Idx;
+            case kAux2Dev: return s.aux2Idx;
             default: return -1;
         }
     }
@@ -411,6 +420,12 @@ private:
                 case kSlopeCombo: rc_.setWooferSlope(v); break;
                 case kProfileCombo: rc_.setWooferProfile(v); break;
                 case kConvProfileCombo: rc_.setConvolverProfile(v); break;
+                case kAux1Dev: case kAux2Dev: {
+                    // The engine switches on its next tick; refresh() then shows the device it really chose.
+                    const int a1 = comboData(kAux1Dev), a2 = comboData(kAux2Dev);
+                    if (a1 > 0 && a2 > 0) rc_.selectDevices(a1, a2);
+                    break;
+                }
                 default: break;
             }
             return;
@@ -420,6 +435,12 @@ private:
                 case kSolo1: rc_.solo(1); break;
                 case kSolo2: rc_.solo(2); break;
                 case kUnmute: rc_.unmuteAll(); break;
+                case kReset:
+                    if (opt_.smoke || MessageBoxW(hwnd_, L"Reset every control to its default?", L"MaxxDSP",
+                                                  MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        rc_.reset();
+                    }
+                    break;
                 case kDynQuick:
                     rc_.setValue(Ctl::DynBassFreq, 80.0f);
                     rc_.setValue(Ctl::DynBassIntensity, 0.45f);
