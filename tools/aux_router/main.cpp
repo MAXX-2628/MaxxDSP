@@ -1,9 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <shellapi.h>
 
-#include "HttpServer.hpp"
 #include "../../src/device/DeviceEnumerator.hpp"
 #include "../../src/device/WasapiPlaybackClient.hpp"
 #include "../../src/device/WasapiCaptureClient.hpp"
@@ -15,8 +13,10 @@
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
 #include "RouterSettings.hpp"
-#include "QueryParam.hpp"
+#include "EngineControl.hpp"
 
+#include <array>
+#include <filesystem>
 #include <iostream>
 #include <iomanip>
 #include <fstream>
@@ -32,24 +32,6 @@
 #include <conio.h>
 
 using namespace maxxdsp;
-
-static std::string loadWebUiHtml() {
-    std::vector<std::string> paths = {
-        "tools/aux_router/web/index.html",
-        "../tools/aux_router/web/index.html",
-        "web/index.html",
-        "../../tools/aux_router/web/index.html"
-    };
-    for (const auto& path : paths) {
-        std::ifstream file(path);
-        if (file.is_open()) {
-            std::stringstream ss;
-            ss << file.rdbuf();
-            return ss.str();
-        }
-    }
-    return "<!DOCTYPE html><html><body style='background:#111;color:#fff;'><h1>MaxxDSP Studio</h1><p>index.html not found</p></body></html>";
-}
 
 static std::string makeVuBar(float db, int maxChars = 20) {
     if (db <= -60.0f) return std::string(maxChars, ' ');
@@ -148,7 +130,7 @@ int main(int argc, char* argv[]) {
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
     bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
     bool noGui = false;
-    uint16_t httpPort = 8080;
+    std::filesystem::path settingsOverride;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -160,7 +142,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  --freq <Hz>            Initial crossover cutoff frequency (30 - 400 Hz, default 100 Hz)\n";
             std::cout << "  --gain <dB>            Initial woofer bass volume gain (-40 to +30 dB)\n";
             std::cout << "  --no-gui               Run in headless console mode without opening the Studio UI\n";
-            std::cout << "  --port <port>          HTTP server port for Studio Control Center (default: 8080)\n";
+            std::cout << "  --settings <file>      Use this settings file instead of %APPDATA%\\MaxxDSP\\aux_router.json\n";
             std::cout << "  --no-switch-default    Do not change Windows default playback device\n";
             std::cout << "  --autostart            Start immediately without confirmation prompt\n";
             std::cout << "  --synth                Start in 50Hz+800Hz test tone synth mode\n";
@@ -184,8 +166,8 @@ int main(int argc, char* argv[]) {
             gainFlag = true;
         } else if (arg == "--no-gui") {
             noGui = true;
-        } else if (arg == "--port" && i + 1 < argc) {
-            httpPort = static_cast<uint16_t>(std::stoi(argv[++i]));
+        } else if (arg == "--settings" && i + 1 < argc) {
+            settingsOverride = argv[++i];
         } else if (arg == "--no-switch-default") {
             autoSwitchDefault = false;
         } else if (arg == "--autostart") {
@@ -201,7 +183,7 @@ int main(int argc, char* argv[]) {
 
     // Saved settings (%APPDATA%\MaxxDSP\aux_router.json). Read here so the remembered output devices can be
     // chosen below; the rest is applied once the DSP objects exist. Explicit --aux1/--aux2 beat saved devices.
-    const auto settingsPath = tools::RouterSettings::defaultPath();
+    const auto settingsPath = settingsOverride.empty() ? tools::RouterSettings::defaultPath() : settingsOverride;
     tools::RouterSettings saved;
     const bool haveSaved = tools::RouterSettings::load(settingsPath, saved);
     auto pickSavedDevice = [&](const std::string& savedId) -> int {
@@ -755,403 +737,20 @@ int main(int argc, char* argv[]) {
     std::atomic<int> targetAux1{-1};
     std::atomic<int> targetAux2{-1};
 
-    // Embedded HTTP Server for Studio Control Center UI
-    maxxdsp::net::HttpServer server;
-    bool serverRunning = server.start(httpPort, [&](const maxxdsp::net::HttpRequest& req) -> maxxdsp::net::HttpResponse {
-        maxxdsp::net::HttpResponse res;
-        if (req.path == "/" || req.path == "/index.html") {
-            res.contentType = "text/html; charset=utf-8";
-            res.body = loadWebUiHtml();
-            return res;
-        }
-
-        if (req.path == "/api/devices") {
-            std::ostringstream json;
-            json << "{\"ingest\":\"MaxxDSP Audio Device\","
-                 << "\"aux1Idx\":" << chosenAux1 << ","
-                 << "\"aux2Idx\":" << chosenAux2 << ","
-                 << "\"devices\":[";
-            for (size_t p = 0; p < physicalIndices.size(); ++p) {
-                if (p > 0) json << ",";
-                size_t rawIdx = physicalIndices[p];
-                std::wstring wName = allDevices[rawIdx].friendlyName;
-                int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wName.c_str(), -1, nullptr, 0, nullptr, nullptr);
-                std::string name(utf8Len > 1 ? utf8Len - 1 : 0, '\0');
-                if (utf8Len > 1) {
-                    WideCharToMultiByte(CP_UTF8, 0, wName.c_str(), -1, name.data(), utf8Len, nullptr, nullptr);
-                }
-                for (size_t pos = 0; (pos = name.find('\"', pos)) != std::string::npos; pos += 2) {
-                    name.replace(pos, 1, "\\\"");
-                }
-                json << "{\"idx\":" << (p + 1)
-                     << ",\"name\":\"" << name << "\""
-                     << ",\"isDefault\":" << (allDevices[rawIdx].id == defaultDev.id ? "true" : "false")
-                     << "}";
-            }
-            json << "]}";
-            res.contentType = "application/json";
-            res.body = json.str();
-            return res;
-        }
-
-        if (req.path == "/api/status") {
-            std::ostringstream mod;
-            {
-                std::lock_guard<std::mutex> lk(dspMutex);
-                auto b = [](bool v) { return v ? "true" : "false"; };
-                mod << ",\"eqEnabled\":" << b(modules.eqEnabled()) << ",\"eqBands\":[";
-                for (size_t i = 0; i < 10; ++i) mod << (i ? "," : "") << modules.eqBandGain(i);
-                mod << "],\"dynamicBassEnabled\":" << b(modules.dynamicBassEnabled())
-                    << ",\"dynamicBassIntensity\":" << modules.dynamicBassIntensity()
-                    << ",\"dynamicBassFreq\":" << modules.dynamicBassFreq()
-                    << ",\"compEnabled\":" << b(modules.compressorEnabled())
-                    << ",\"compThreshold\":" << modules.compThreshold()
-                    << ",\"compRatio\":" << modules.compRatio()
-                    << ",\"compAttack\":" << modules.compAttack()
-                    << ",\"compRelease\":" << modules.compRelease()
-                    << ",\"compMakeup\":" << modules.compMakeup()
-                    << ",\"meterCompGr\":" << modules.gainReductionDb()
-                    << ",\"convolverEnabled\":" << b(modules.convolverEnabled())
-                    << ",\"convolverProfile\":" << modules.convolverProfile()
-                    << ",\"convolverWetDry\":" << modules.convolverWetDry();
-            }
-            std::ostringstream json;
-            json << "{\"apiVersion\":1,\"engine\":\"cpp-router\""
-                 << ",\"crossoverFreq\":" << crossoverFreq.load(std::memory_order_relaxed)
-                 << ",\"satHpBypass\":" << (satelliteHpBypass.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"crossoverActive\":" << (crossoverActive.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"lrFourthOrder\":" << (lrFourthOrder.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"antiRumbleActive\":" << (antiRumbleActive.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"antiRumbleFreq\":" << antiRumbleFreq.load(std::memory_order_relaxed)
-                 << ",\"bassBoostDb\":" << bassBoostDb.load(std::memory_order_relaxed)
-                 << ",\"aux1GainDb\":" << aux1GainDb.load(std::memory_order_relaxed)
-                 << ",\"aux1BassDb\":" << aux1BassDb.load(std::memory_order_relaxed)
-                 << ",\"aux1TrebleDb\":" << aux1TrebleDb.load(std::memory_order_relaxed)
-                 << ",\"aux2GainDb\":" << aux2GainDb.load(std::memory_order_relaxed)
-                 << ",\"masterGainDb\":" << masterGainDb.load(std::memory_order_relaxed)
-                 << ",\"aux1Muted\":" << (aux1Muted.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"aux2Muted\":" << (aux2Muted.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"masterRate\":" << static_cast<uint32_t>(sampleRate)
-                 << ",\"aux1SampleRate\":" << clientAux1.sampleRate()
-                 << ",\"aux2SampleRate\":" << clientAux2.sampleRate()
-                 << ",\"aux1Underruns\":" << clientAux1.underrunCount()
-                 << ",\"aux2Underruns\":" << clientAux2.underrunCount()
-                 << ",\"aux1Starves\":" << aux1Starves.load(std::memory_order_relaxed)
-                 << ",\"aux2Starves\":" << aux2Starves.load(std::memory_order_relaxed)
-                 << ",\"ringOverruns\":" << ringOverruns.load(std::memory_order_relaxed)
-                 << ",\"phaseInvert\":" << (phaseInvert.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"useTestTone\":" << (useTestTone.load(std::memory_order_relaxed) ? "true" : "false")
-                 << ",\"routingMode\":" << static_cast<int>(routingMode.load(std::memory_order_relaxed))
-                 << ",\"wooferSlopeOrder\":" << wooferSlopeOrder.load(std::memory_order_relaxed)
-                 << ",\"wooferKneeQ\":" << wooferKneeQ.load(std::memory_order_relaxed)
-                 << ",\"wooferCurveProfile\":" << wooferCurveProfile.load(std::memory_order_relaxed)
-                 << ",\"wooferEqGainDb\":" << wooferEqGainDb.load(std::memory_order_relaxed)
-                 << ",\"wooferEqFreq\":" << wooferEqFreq.load(std::memory_order_relaxed)
-                 << ",\"wooferEqQ\":" << wooferEqQ.load(std::memory_order_relaxed)
-                 << ",\"meterIn\":" << meterIn.peakDb()
-                 << ",\"meterAux1\":" << meterAux1.peakDb()
-                 << ",\"meterAux2\":" << meterAux2.peakDb()
-                 << mod.str()
-                 << "}";
-            res.contentType = "application/json";
-            res.body = json.str();
-            return res;
-        }
-
-        if (req.path == "/api/control") {
-            auto parseParam = [&](const std::string& key) -> std::string {
-                return tools::queryParam(req.query.empty() ? req.body : req.query, key);
-            };
-
-            // All-or-nothing: a bad or non-finite number rejects the whole request (HttpServer turns the
-            // throw into HTTP 400) before any control in it is applied.
-            if (!tools::controlRequestIsValid(req.query.empty() ? req.body : req.query)) {
-                throw std::invalid_argument("invalid control value");
-            }
-
-            std::string cXover = parseParam("crossoverFreq");
-            if (!cXover.empty()) {
-                float f = std::clamp(std::stof(cXover), 30.0f, 400.0f);
-                crossoverFreq.store(f);
-                updateWooferFilters();
-            }
-
-            std::string cSlope = parseParam("wooferSlope");
-            if (!cSlope.empty()) {
-                int s = std::stoi(cSlope);
-                if (s == 2 || s == 4 || s == 8) {
-                    wooferSlopeOrder.store(s);
-                    updateWooferFilters();
-                }
-            }
-
-            std::string cKneeQ = parseParam("wooferKneeQ");
-            if (!cKneeQ.empty()) {
-                float q = std::clamp(std::stof(cKneeQ), 0.3f, 2.5f);
-                wooferKneeQ.store(q);
-                updateWooferFilters();
-            }
-
-            std::string cProfile = parseParam("wooferProfile");
-            if (!cProfile.empty()) {
-                int p = std::clamp(std::stoi(cProfile), 0, 4);
-                wooferCurveProfile.store(p);
-                if (p == 0) { // Flat
-                    wooferEqGainDb.store(0.0f);
-                } else if (p == 1) { // Harman Cinema Tilt
-                    wooferEqGainDb.store(6.0f);
-                    wooferEqFreq.store(75.0f);
-                    wooferEqQ.store(0.707f);
-                } else if (p == 2) { // Punch Slam
-                    wooferEqGainDb.store(8.0f);
-                    wooferEqFreq.store(60.0f);
-                    wooferEqQ.store(1.2f);
-                } else if (p == 3) { // Deep Sub 808
-                    wooferEqGainDb.store(9.0f);
-                    wooferEqFreq.store(42.0f);
-                    wooferEqQ.store(1.0f);
-                }
-                updateWooferFilters();
-            }
-
-            std::string cEqGain = parseParam("wooferEqGain");
-            if (!cEqGain.empty()) {
-                float g = std::clamp(std::stof(cEqGain), -18.0f, 18.0f);
-                wooferEqGainDb.store(g);
-                updateWooferFilters();
-            }
-
-            std::string cEqFreq = parseParam("wooferEqFreq");
-            if (!cEqFreq.empty()) {
-                float f = std::clamp(std::stof(cEqFreq), 20.0f, 200.0f);
-                wooferEqFreq.store(f);
-                updateWooferFilters();
-            }
-
-            std::string cEqQ = parseParam("wooferEqQ");
-            if (!cEqQ.empty()) {
-                float q = std::clamp(std::stof(cEqQ), 0.2f, 4.0f);
-                wooferEqQ.store(q);
-                updateWooferFilters();
-            }
-
-            std::string cWooferGain = parseParam("wooferGainDb");
-            if (!cWooferGain.empty()) {
-                float g = std::clamp(std::stof(cWooferGain), -40.0f, 30.0f);
-                aux2GainDb.store(g);
-                aux2Muted.store(false);
-            }
-
-            std::string cAux1Gain = parseParam("aux1GainDb");
-            if (!cAux1Gain.empty()) {
-                float g = std::clamp(std::stof(cAux1Gain), -40.0f, 12.0f);
-                aux1GainDb.store(g);
-                aux1Muted.store(false);
-            }
-
-            std::string cAux1Bass = parseParam("aux1BassDb");
-            if (!cAux1Bass.empty()) {
-                float b = std::clamp(std::stof(cAux1Bass), -12.0f, 12.0f);
-                aux1BassDb.store(b);
-                updateAux1ToneFilters();
-            }
-
-            std::string cAux1Treble = parseParam("aux1TrebleDb");
-            if (!cAux1Treble.empty()) {
-                float t = std::clamp(std::stof(cAux1Treble), -12.0f, 12.0f);
-                aux1TrebleDb.store(t);
-                updateAux1ToneFilters();
-            }
-
-            std::string cMasterGain = parseParam("masterGainDb");
-            if (!cMasterGain.empty()) {
-                float g = std::clamp(std::stof(cMasterGain), -40.0f, 6.0f);
-                masterGainDb.store(g);
-            }
-
-            if (!parseParam("toggleAux1Mute").empty()) {
-                aux1Muted.store(!aux1Muted.load());
-            }
-
-            if (!parseParam("toggleAux2Mute").empty() || !parseParam("toggleWooferMute").empty()) {
-                aux2Muted.store(!aux2Muted.load());
-            }
-
-            if (!parseParam("soloAux1").empty()) {
-                aux1Muted.store(false);
-                aux2Muted.store(true);
-            }
-
-            if (!parseParam("soloAux2").empty()) {
-                aux1Muted.store(true);
-                aux2Muted.store(false);
-            }
-
-            if (!parseParam("unmuteAll").empty()) {
-                aux1Muted.store(false);
-                aux2Muted.store(false);
-            }
-
-            std::string cMode = parseParam("routingMode");
-            if (!cMode.empty()) {
-                uint8_t m = static_cast<uint8_t>(std::clamp(std::stoi(cMode), 0, 4));
-                routingMode.store(m);
-            }
-
-            if (!parseParam("toggleSatHp").empty()) {
-                satelliteHpBypass.store(!satelliteHpBypass.load());
-            }
-
-            if (!parseParam("toggleSlope").empty()) {
-                int s = wooferSlopeOrder.load();
-                s = (s == 2) ? 4 : (s == 4) ? 8 : 2;
-                wooferSlopeOrder.store(s);
-                updateWooferFilters();
-            }
-
-            if (!parseParam("togglePhase").empty()) {
-                phaseInvert.store(!phaseInvert.load());
-            }
-
-            if (!parseParam("toggleTestTone").empty()) {
-                useTestTone.store(!useTestTone.load());
-            }
-
-            std::string cRumble = parseParam("antiRumbleFreq");
-            if (!cRumble.empty()) {
-                float f = std::stof(cRumble);
-                if (f <= 1.0f) {
-                    antiRumbleActive.store(false);
-                } else {
-                    antiRumbleActive.store(true);
-                    antiRumbleFreq.store(f);
-                    updateSubsonicFilter();
-                }
-            }
-
-            std::string cPunch = parseParam("bassBoostDb");
-            if (!cPunch.empty()) {
-                float b = std::clamp(std::stof(cPunch), 0.0f, 18.0f);
-                bassBoostDb.store(b);
-                updateBassPunch();
-            }
-
-            // --- EQ / Dynamic Bass / Compressor / Convolver (field names shared with the Rust server) ---
-            // Parse everything first (std::sto* throws -> HttpServer answers 400 before anything is applied).
-            {
-                float bandVal[10] = {};
-                bool bandSet[10] = {};
-                for (int i = 0; i < 10; ++i) {
-                    const std::string s = parseParam("eqBand" + std::to_string(i));
-                    if (!s.empty()) { bandVal[i] = std::stof(s); bandSet[i] = true; }
-                }
-                const std::string cPreset = parseParam("eqPreset");
-                const std::string cDbFreq = parseParam("dynamicBassFreq");
-                const std::string cDbInt = parseParam("dynamicBassIntensity");
-                const std::string cThr = parseParam("compThreshold");
-                const std::string cRat = parseParam("compRatio");
-                const std::string cAtk = parseParam("compAttack");
-                const std::string cRel = parseParam("compRelease");
-                const std::string cMk = parseParam("compMakeup");
-                const std::string cProf = parseParam("convolverProfile");
-                const std::string cWet = parseParam("convolverWetDry");
-                const float dbFreq = cDbFreq.empty() ? 0.0f : std::stof(cDbFreq);
-                const float dbInt = cDbInt.empty() ? 0.0f : std::stof(cDbInt);
-                const float thr = cThr.empty() ? 0.0f : std::stof(cThr);
-                const float rat = cRat.empty() ? 0.0f : std::stof(cRat);
-                const float atk = cAtk.empty() ? 0.0f : std::stof(cAtk);
-                const float rel = cRel.empty() ? 0.0f : std::stof(cRel);
-                const float mk = cMk.empty() ? 0.0f : std::stof(cMk);
-                const int prof = cProf.empty() ? 0 : std::stoi(cProf);
-                const float wet = cWet.empty() ? 0.0f : std::stof(cWet);
-
-                std::lock_guard<std::mutex> lk(dspMutex);
-                if (!parseParam("toggleEq").empty()) modules.setEqEnabled(!modules.eqEnabled());
-                if (!cPreset.empty()) modules.loadEqPreset(cPreset);
-                for (size_t i = 0; i < 10; ++i) if (bandSet[i]) modules.setEqBandGain(i, bandVal[i]);
-
-                if (!parseParam("toggleDynamicBass").empty()) modules.setDynamicBassEnabled(!modules.dynamicBassEnabled());
-                if (!cDbFreq.empty() || !cDbInt.empty()) {
-                    modules.setDynamicBass(cDbFreq.empty() ? modules.dynamicBassFreq() : dbFreq,
-                                           cDbInt.empty() ? modules.dynamicBassIntensity() : dbInt);
-                }
-
-                if (!parseParam("toggleComp").empty()) modules.setCompressorEnabled(!modules.compressorEnabled());
-                if (!cThr.empty() || !cRat.empty() || !cAtk.empty() || !cRel.empty() || !cMk.empty()) {
-                    modules.setCompressor(cThr.empty() ? modules.compThreshold() : thr,
-                                          cRat.empty() ? modules.compRatio() : rat,
-                                          cAtk.empty() ? modules.compAttack() : atk,
-                                          cRel.empty() ? modules.compRelease() : rel,
-                                          cMk.empty() ? modules.compMakeup() : mk);
-                }
-
-                if (!parseParam("toggleConvolver").empty()) modules.setConvolverEnabled(!modules.convolverEnabled());
-                if (!cProf.empty()) modules.setConvolverProfile(prof);
-                if (!cWet.empty()) modules.setConvolverWetDry(wet);
-            }
-
-            if (!parseParam("reset").empty()) {
-                {
-                    std::lock_guard<std::mutex> lk(dspMutex);
-                    modules.restoreDefaults();
-                }
-                aux1GainDb.store(0.0f);
-                aux1BassDb.store(0.0f);
-                aux1TrebleDb.store(0.0f);
-                updateAux1ToneFilters();
-                aux1Muted.store(false);
-                aux2GainDb.store(6.0f);
-                bassBoostDb.store(0.0f);
-                updateBassPunch();
-                satelliteHpBypass.store(true);
-                crossoverFreq.store(100.0f);
-                wooferSlopeOrder.store(4);
-                wooferKneeQ.store(0.7071f);
-                wooferCurveProfile.store(1);
-                wooferEqGainDb.store(6.0f);
-                wooferEqFreq.store(75.0f);
-                wooferEqQ.store(0.707f);
-                updateWooferFilters();
-                antiRumbleActive.store(true);
-                antiRumbleFreq.store(30.0f);
-                updateSubsonicFilter();
-                phaseInvert.store(false);
-                aux2Muted.store(false);
-            }
-
-            res.body = "{\"status\":\"ok\"}";
-            return res;
-        }
-
-        if (req.path == "/api/switch_devices") {
-            auto parseParam = [&](const std::string& key) -> std::string {
-                return tools::queryParam(req.query, key);
-            };
-
-            std::string s1 = parseParam("aux1");
-            std::string s2 = parseParam("aux2");
-            if (!s1.empty() && !s2.empty()) {
-                targetAux1.store(std::stoi(s1));
-                targetAux2.store(std::stoi(s2));
-                reconfigRequested.store(true);
-            }
-            res.body = "{\"status\":\"switch_scheduled\"}";
-            return res;
-        }
-
-        res.statusCode = 404;
-        res.body = "{\"error\":\"Not Found\"}";
-        return res;
-    });
-
-    if (serverRunning && !noGui && runSeconds == 0) {
-        std::wstring edgeCmd = L"--app=http://localhost:" + std::to_wstring(httpPort) + L" --window-size=1180,820";
-        HINSTANCE hInst = ShellExecuteW(NULL, L"open", L"msedge.exe", edgeCmd.c_str(), NULL, SW_SHOWNORMAL);
-        if ((INT_PTR)hInst <= 32) {
-            std::wstring url = L"http://localhost:" + std::to_wstring(httpPort);
-            ShellExecuteW(NULL, L"open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
-        }
+    // Everything the controller window (and later the smoke mode) may change goes through EngineControl.
+    std::vector<tools::DeviceInfo> deviceList;
+    for (size_t p = 0; p < physicalIndices.size(); ++p) {
+        const auto& dev = allDevices[physicalIndices[p]];
+        deviceList.push_back({static_cast<int>(p + 1), wideToUtf8(dev.friendlyName), dev.id == defaultDev.id});
     }
+    tools::EngineControl control(tools::EngineRefs{
+        crossoverFreq, wooferKneeQ, wooferEqGainDb, wooferEqFreq, wooferEqQ, aux2GainDb, aux1GainDb, aux1BassDb,
+        aux1TrebleDb, masterGainDb, antiRumbleFreq, bassBoostDb, aux1Muted, aux2Muted, satelliteHpBypass, phaseInvert,
+        useTestTone, antiRumbleActive, wooferSlopeOrder, wooferCurveProfile, routingMode, targetAux1, targetAux2,
+        reconfigRequested, modules, dspMutex, updateWooferFilters, updateSubsonicFilter, updateBassPunch,
+        updateAux1ToneFilters,
+        [&]() { return std::array<float, 3>{meterIn.peakDb(), meterAux1.peakDb(), meterAux2.peakDb()}; },
+        [&]() { return chosenAux1; }, [&]() { return chosenAux2; }, deviceList});
 
     std::cout << "\x1b[2J\x1b[H";
     std::string statusMsg = initialSynth ? "Source: Dual-Tone Synth (50 Hz Sub + 800 Hz Highs)" : "System active. Play YouTube/Spotify or press [T] to toggle the dual-tone test synth.";
@@ -1190,13 +789,13 @@ int main(int argc, char* argv[]) {
 
     auto startTime = std::chrono::steady_clock::now();
     bool running = true;
-    while (running) {
+
+    // Periodic work shared by the console loop and the window timer: --seconds exit, autosave,
+    // output-device switching. Returns false when the router should stop.
+    auto tick = [&]() -> bool {
         if (runSeconds > 0) {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - startTime).count();
-            if (elapsed >= runSeconds) {
-                running = false;
-                break;
-            }
+            if (elapsed >= runSeconds) return false;
         }
 
         {
@@ -1243,6 +842,11 @@ int main(int argc, char* argv[]) {
             }
             reconfigRequested.store(false);
         }
+        return true;
+    };
+
+    while (running) {
+        if (!tick()) break;
 
         if (_kbhit()) {
             int key = _getch();
@@ -1513,9 +1117,6 @@ int main(int argc, char* argv[]) {
         std::cout << "  AUX 2: Woofer (BASS ONLY)         ["
                   << makeVuBar(dbAux2) << "] " << std::setw(5) << std::fixed << std::setprecision(1) << dbAux2 << " dBFS\n\n";
 
-        std::cout << "--- STUDIO DESKTOP & WEB CONTROL CENTER ---\n";
-        std::cout << "  App Window / Web URL: http://localhost:" << httpPort << "/\n\n";
-
         std::cout << "--- INSTANT LIVE SHORTCUTS ---\n";
         std::cout << "  [1] / [2] / [3]  : Mode: 1=Dual Split (Satellites Highs, Woofer Bass) | 2=Split-Stereo | 3=2.1 Blend\n";
         std::cout << "  [4] / [5]        : Solo Woofer (Bass Only) / Solo Satellites (Highs Only)\n";
@@ -1545,7 +1146,6 @@ int main(int argc, char* argv[]) {
 
     std::cout << "\nStopping AUX router...\n";
     (void)captureSettings().save(settingsPath); // final write on clean exit
-    server.stop();
     synthRunning.store(false);
     capture.stop();
     clientAux1.stop();

@@ -158,7 +158,6 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_routing
     maxxdsp_device
     maxxdsp_config
-    ws2_32
 )
 set_project_warnings(maxxdsp_aux_router)
 
@@ -177,7 +176,6 @@ add_executable(maxxdsp_tests
     tests/unit/Test_ProfileManager.cpp
     tests/unit/Test_ModuleChain.cpp
     tests/unit/Test_RouterSettings.cpp
-    tests/unit/Test_QueryParam.cpp
     tests/unit/Test_ControlSpec.cpp
     tests/unit/Test_EngineControl.cpp
     tools/aux_router/EngineControl.cpp

@@ -18,7 +18,7 @@ use dsp::{
 };
 use state::DspState;
 
-const LANDR_UI_HTML: &str = include_str!("../../tools/aux_router/web/index.html");
+const LANDR_UI_HTML: &str = include_str!("../web/index.html");
 
 fn main() {
     println!("========================================================================");
