@@ -24,6 +24,12 @@ public:
           m_conv{dsp::Convolver(sampleRate), dsp::Convolver(sampleRate)},
           m_compAux1(sampleRate),
           m_compWoofer(sampleRate) {
+        restoreDefaults();
+    }
+
+    // First-launch defaults (design spec). Used by the constructor and the UI's "Reset Defaults".
+    void restoreDefaults() {
+        loadEqPreset("flat");
         setEqEnabled(true);
         setDynamicBassEnabled(true);
         setDynamicBass(75.0f, 0.45f);

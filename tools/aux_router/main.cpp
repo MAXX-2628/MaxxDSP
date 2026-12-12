@@ -1072,6 +1072,10 @@ int main(int argc, char* argv[]) {
             }
 
             if (!parseParam("reset").empty()) {
+                {
+                    std::lock_guard<std::mutex> lk(dspMutex);
+                    modules.restoreDefaults();
+                }
                 aux1GainDb.store(0.0f);
                 aux1BassDb.store(0.0f);
                 aux1TrebleDb.store(0.0f);

@@ -181,3 +181,32 @@ TEST(ModuleChain, NonFiniteValuesAreIgnored) {
     }
     EXPECT_TRUE(finite);
 }
+
+TEST(ModuleChain, RestoreDefaultsUndoesEveryChange) {
+    ModuleChain c(kRate);
+    c.setEqEnabled(false);
+    c.loadEqPreset("club");
+    c.setDynamicBassEnabled(false);
+    c.setDynamicBass(120.0f, 0.9f);
+    c.setCompressorEnabled(false);
+    c.setCompressor(-30.0f, 8.0f, 30.0f, 400.0f, 10.0f);
+    c.setConvolverEnabled(true);
+    c.setConvolverProfile(3);
+    c.setConvolverWetDry(0.8f);
+    c.restoreDefaults();
+    ModuleChain d(kRate);
+    EXPECT_EQ(c.eqEnabled(), d.eqEnabled());
+    for (size_t b = 0; b < 10; ++b) EXPECT_EQ(c.eqBandGain(b), 0.0f);
+    EXPECT_EQ(c.dynamicBassEnabled(), d.dynamicBassEnabled());
+    EXPECT_EQ(c.dynamicBassFreq(), d.dynamicBassFreq());
+    EXPECT_EQ(c.dynamicBassIntensity(), d.dynamicBassIntensity());
+    EXPECT_EQ(c.compressorEnabled(), d.compressorEnabled());
+    EXPECT_EQ(c.compThreshold(), d.compThreshold());
+    EXPECT_EQ(c.compRatio(), d.compRatio());
+    EXPECT_EQ(c.compAttack(), d.compAttack());
+    EXPECT_EQ(c.compRelease(), d.compRelease());
+    EXPECT_EQ(c.compMakeup(), d.compMakeup());
+    EXPECT_EQ(c.convolverEnabled(), d.convolverEnabled());
+    EXPECT_EQ(c.convolverProfile(), d.convolverProfile());
+    EXPECT_EQ(c.convolverWetDry(), d.convolverWetDry());
+}
