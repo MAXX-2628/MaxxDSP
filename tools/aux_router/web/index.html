@@ -1870,6 +1870,10 @@
         const s = await res.json();
         pollFailures = 0;
 
+        // The Rust engine is a simulator (generated test signal, no audio devices): say so in the brand.
+        const brandTag = document.querySelector('.brand-title span');
+        if (brandTag) brandTag.textContent = s.engine === 'rust-simulator' ? 'SIMULATOR · NO AUDIO' : 'STUDIO PRO';
+
         // The EQ / dynamics / convolver tabs only work on engines that report them.
         const hasModules = s.eqEnabled !== undefined;
         document.body.classList.toggle('no-modules', !hasModules);

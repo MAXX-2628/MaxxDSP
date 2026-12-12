@@ -792,7 +792,8 @@ int main(int argc, char* argv[]) {
                     << ",\"convolverWetDry\":" << modules.convolverWetDry();
             }
             std::ostringstream json;
-            json << "{\"crossoverFreq\":" << crossoverFreq.load(std::memory_order_relaxed)
+            json << "{\"apiVersion\":1,\"engine\":\"cpp-router\""
+                 << ",\"crossoverFreq\":" << crossoverFreq.load(std::memory_order_relaxed)
                  << ",\"satHpBypass\":" << (satelliteHpBypass.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"crossoverActive\":" << (crossoverActive.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"lrFourthOrder\":" << (lrFourthOrder.load(std::memory_order_relaxed) ? "true" : "false")
@@ -838,16 +839,10 @@ int main(int argc, char* argv[]) {
                 return tools::queryParam(req.query.empty() ? req.body : req.query, key);
             };
 
-            // std::stof accepts "nan"/"inf" and one NaN permanently poisons a filter's state:
-            // refuse the whole request (HttpServer turns the throw into HTTP 400) before applying anything.
-            {
-                const std::string all = req.query.empty() ? req.body : req.query;
-                for (size_t p = all.find('='); p != std::string::npos; p = all.find('=', p)) {
-                    const char* s = all.c_str() + ++p;
-                    char* end = nullptr;
-                    const double v = std::strtod(s, &end);
-                    if (end != s && !std::isfinite(v)) throw std::invalid_argument("non-finite value");
-                }
+            // All-or-nothing: a bad or non-finite number rejects the whole request (HttpServer turns the
+            // throw into HTTP 400) before any control in it is applied.
+            if (!tools::controlRequestIsValid(req.query.empty() ? req.body : req.query)) {
+                throw std::invalid_argument("invalid control value");
             }
 
             std::string cXover = parseParam("crossoverFreq");
