@@ -29,7 +29,11 @@ constexpr int kMargin = 12;
 constexpr int kTabCount = 5;
 const wchar_t* const kTabNames[kTabCount] = {L"Routing", L"EQ", L"Dynamic Bass", L"Compressor", L"Convolver"};
 
-[[maybe_unused]] std::wstring widen(const std::string& s) {
+struct EqPreset { const wchar_t* name; const char* id; };
+constexpr EqPreset kEqPresets[] = {{L"Flat", "flat"}, {L"Studio Master", "master"}, {L"Bass Punch", "bass"},
+                                   {L"Vocal Clarity", "clarity"}, {L"Electronic Club", "club"}};
+
+std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
@@ -148,6 +152,20 @@ private:
         return make(page, L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y, w, 26, id);
     }
 
+    static bool isVertical(HWND tb) { return (GetWindowLongPtrW(tb, GWL_STYLE) & TBS_VERT) != 0; }
+
+    // A tall trackbar with its value above and its name below (EQ bands).
+    void addVerticalSlider(HWND page, Ctl c, int x, int y, int h) {
+        const Spec& s = spec(c);
+        HWND val = make(page, L"STATIC", L"", SS_CENTER, x, y, 62, 20, -1);
+        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_VERT | TBS_NOTICKS | WS_TABSTOP, x + 14, y + 22, 34, h - 48,
+                       kSliderBase + static_cast<int>(c));
+        SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
+        SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
+        make(page, L"STATIC", widen(s.label).c_str(), SS_CENTER, x, y + h - 22, 62, 20, -1);
+        bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
+    }
+
     HWND findControl(Ctl c) const { return findBinding(Binding::Slider, static_cast<int>(c)); }
     HWND findControl(Toggle t) const { return findBinding(Binding::Check, static_cast<int>(t)); }
     HWND findBinding(Binding::Kind k, int id) const {
@@ -261,8 +279,21 @@ private:
         addButton(p, kSolo2, L"Solo AUX 2", rx + 130, y + 100, 120);
         addButton(p, kUnmute, L"Unmute all", rx + 260, y + 100, 120);
     }
-    void buildEqPage(HWND) {}
-    void buildDynBassPage(HWND) {}
+    void buildEqPage(HWND p) {
+        addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 12, 300);
+        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 24 + static_cast<int>(b) * 82, 46, 330);
+        int x = 24;
+        for (size_t i = 0; i < std::size(kEqPresets); ++i) {
+            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 400, 150);
+            x += 160;
+        }
+    }
+    void buildDynBassPage(HWND p) {
+        addCheck(p, Toggle::DynBass, L"Dynamic Bass enabled", 12, 12, 300);
+        addSlider(p, Ctl::DynBassFreq, 12, 56, 560);
+        addSlider(p, Ctl::DynBassIntensity, 12, 92, 560);
+        addButton(p, kDynQuick, L"Studio Punch (80 Hz + 45 %)", 12, 140, 240);
+    }
     void buildCompressorPage(HWND) {}
     void buildConvolverPage(HWND) {}
 
@@ -286,7 +317,7 @@ private:
                     const Ctl c = static_cast<Ctl>(b.id);
                     const float v = snapshotValue(s, c);
                     if (b.h != draggingSlider_) {
-                        const int pos = sliderPos(c, v);
+                        const int pos = isVertical(b.h) ? trackbarPosVertical(c, v) : sliderPos(c, v);
                         if (static_cast<int>(SendMessageW(b.h, TBM_GETPOS, 0, 0)) != pos) SendMessageW(b.h, TBM_SETPOS, TRUE, pos);
                         setText(b.label, widen(formatValue(c, v)));
                     }
@@ -336,7 +367,7 @@ private:
         const WORD code = LOWORD(w);
         if (code == TB_THUMBTRACK) draggingSlider_ = tb;
         const int pos = static_cast<int>(SendMessageW(tb, TBM_GETPOS, 0, 0));
-        const float v = valueFromPos(c, pos);
+        const float v = isVertical(tb) ? valueFromTrackbarVertical(c, pos) : valueFromPos(c, pos);
         rc_.setValue(c, v);
         for (const auto& b : bindings_) if (b.h == tb) setText(b.label, widen(formatValue(c, v)));
         if (code == TB_ENDTRACK) draggingSlider_ = nullptr;
@@ -368,7 +399,14 @@ private:
                 case kSolo1: rc_.solo(1); break;
                 case kSolo2: rc_.solo(2); break;
                 case kUnmute: rc_.unmuteAll(); break;
-                default: break;
+                case kDynQuick:
+                    rc_.setValue(Ctl::DynBassFreq, 80.0f);
+                    rc_.setValue(Ctl::DynBassIntensity, 0.45f);
+                    break;
+                default:
+                    if (id >= kEqPresetBase && id < kEqPresetBase + static_cast<int>(std::size(kEqPresets)))
+                        rc_.loadEqPreset(kEqPresets[id - kEqPresetBase].id);
+                    break;
             }
         }
     }

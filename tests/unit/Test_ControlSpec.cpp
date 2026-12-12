@@ -100,3 +100,12 @@ TEST(ControlSpec, MeterFractionAndDpi) {
     EXPECT_EQ(scaleDpi(100, 144), 150);
     EXPECT_EQ(scaleDpi(101, 120), 126);
 }
+
+TEST(ControlSpec, VerticalMappingIsInverted) {
+    const Ctl c = Ctl::EqBand0;
+    EXPECT_EQ(trackbarPosVertical(c, 15.0f), 0);
+    EXPECT_EQ(trackbarPosVertical(c, -15.0f), sliderMax(c));
+    for (float v : {-15.0f, -0.5f, 0.0f, 7.5f, 15.0f}) {
+        EXPECT_NEAR(valueFromTrackbarVertical(c, trackbarPosVertical(c, v)), v, 1e-4f);
+    }
+}

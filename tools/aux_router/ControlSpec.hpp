@@ -113,6 +113,10 @@ inline float valueFromPos(Ctl c, int pos) {
     return clampValue(c, s.min + static_cast<float>(std::clamp(pos, 0, sliderMax(c))) * s.step);
 }
 
+// A vertical trackbar has position 0 at the top, so the maximum value must map to position 0.
+inline int trackbarPosVertical(Ctl c, float v) { return sliderMax(c) - sliderPos(c, v); }
+inline float valueFromTrackbarVertical(Ctl c, int pos) { return valueFromPos(c, sliderMax(c) - std::clamp(pos, 0, sliderMax(c))); }
+
 // -60 dB (or silence / NaN) = empty bar, 0 dB and above = full bar.
 inline float meterFraction(float db) {
     if (!std::isfinite(db)) return 0.0f;
