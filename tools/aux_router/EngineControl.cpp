@@ -1,6 +1,6 @@
 #include "EngineControl.hpp"
 
-#include <stdexcept>
+#include <algorithm>
 
 namespace maxxdsp::tools {
 
@@ -113,14 +113,84 @@ void EngineControl::setToggle(Toggle t, bool on) {
     }
 }
 
-void EngineControl::setRoutingMode(int) { throw std::logic_error("Task 3"); }
-void EngineControl::setWooferSlope(int) { throw std::logic_error("Task 3"); }
-void EngineControl::setWooferProfile(int) { throw std::logic_error("Task 3"); }
-void EngineControl::setConvolverProfile(int) { throw std::logic_error("Task 3"); }
-void EngineControl::loadEqPreset(const std::string&) { throw std::logic_error("Task 3"); }
-void EngineControl::solo(int) { throw std::logic_error("Task 3"); }
-void EngineControl::unmuteAll() { throw std::logic_error("Task 3"); }
-void EngineControl::reset() { throw std::logic_error("Task 3"); }
-void EngineControl::selectDevices(int, int) { throw std::logic_error("Task 3"); }
+void EngineControl::setRoutingMode(int mode) {
+    r_.routingMode.store(static_cast<uint8_t>(std::clamp(mode, 0, 4)));
+}
+
+void EngineControl::setWooferSlope(int order) {
+    if (order != 2 && order != 4 && order != 8) return;
+    r_.wooferSlopeOrder.store(order);
+    r_.updateWooferFilters();
+}
+
+void EngineControl::setWooferProfile(int profile) {
+    const int p = std::clamp(profile, 0, 4);
+    r_.wooferCurveProfile.store(p);
+    switch (p) {
+        case 0: r_.wooferEqGainDb.store(0.0f); break; // Studio Flat
+        case 1: r_.wooferEqGainDb.store(6.0f); r_.wooferEqFreq.store(75.0f); r_.wooferEqQ.store(0.707f); break; // Harman Cinema
+        case 2: r_.wooferEqGainDb.store(8.0f); r_.wooferEqFreq.store(60.0f); r_.wooferEqQ.store(1.2f); break; // Punch Slam
+        case 3: r_.wooferEqGainDb.store(9.0f); r_.wooferEqFreq.store(42.0f); r_.wooferEqQ.store(1.0f); break; // Deep Sub 808
+        default: break; // Custom keeps the current EQ
+    }
+    r_.updateWooferFilters();
+}
+
+void EngineControl::setConvolverProfile(int profile) {
+    std::lock_guard<std::mutex> lk(r_.dspMutex);
+    r_.modules.setConvolverProfile(profile);
+}
+
+void EngineControl::loadEqPreset(const std::string& id) {
+    std::lock_guard<std::mutex> lk(r_.dspMutex);
+    r_.modules.loadEqPreset(id);
+}
+
+void EngineControl::solo(int aux) {
+    r_.aux1Muted.store(aux != 1);
+    r_.aux2Muted.store(aux == 1);
+}
+
+void EngineControl::unmuteAll() {
+    r_.aux1Muted.store(false);
+    r_.aux2Muted.store(false);
+}
+
+void EngineControl::reset() {
+    {
+        std::lock_guard<std::mutex> lk(r_.dspMutex);
+        r_.modules.restoreDefaults();
+    }
+    r_.aux1GainDb.store(0.0f);
+    r_.aux1BassDb.store(0.0f);
+    r_.aux1TrebleDb.store(0.0f);
+    r_.updateAux1ToneFilters();
+    r_.aux1Muted.store(false);
+    r_.aux2GainDb.store(6.0f);
+    r_.bassBoostDb.store(0.0f);
+    r_.updateBassPunch();
+    r_.satelliteHpBypass.store(true);
+    r_.crossoverFreq.store(100.0f);
+    r_.wooferSlopeOrder.store(4);
+    r_.wooferKneeQ.store(0.7071f);
+    r_.wooferCurveProfile.store(1);
+    r_.wooferEqGainDb.store(6.0f);
+    r_.wooferEqFreq.store(75.0f);
+    r_.wooferEqQ.store(0.707f);
+    r_.updateWooferFilters();
+    r_.antiRumbleActive.store(true);
+    r_.antiRumbleFreq.store(30.0f);
+    r_.updateSubsonicFilter();
+    r_.phaseInvert.store(false);
+    r_.aux2Muted.store(false);
+}
+
+void EngineControl::selectDevices(int aux1, int aux2) {
+    const int n = static_cast<int>(r_.deviceList.size());
+    if (aux1 < 1 || aux1 > n || aux2 < 1 || aux2 > n) return;
+    r_.targetAux1.store(aux1);
+    r_.targetAux2.store(aux2);
+    r_.reconfigRequested.store(true);
+}
 
 } // namespace maxxdsp::tools
