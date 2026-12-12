@@ -4,6 +4,7 @@
 //   maxxdsp_driver_selftest [--device <name substring>] [--rate <Hz>] [--seconds <n>] [--level-db <dBFS>]
 //
 // Exit codes: 0 = SELFTEST OK, 1 = SELFTEST FAIL, 2 = SELFTEST NO DEVICE.
+// Other modes: --formats, --exclusive <Hz> [--format 16|24|float], --print-default, --set-default.
 
 #define NOMINMAX
 #include "Tone.hpp"
@@ -23,6 +24,7 @@
 #include <cwctype>
 #include <mutex>
 #include <string>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -51,36 +53,109 @@ int fail(const std::string& reason) {
 
 // Asks the device, in exclusive mode, whether it takes stereo PCM at each rate/format the driver promises.
 // Exclusive mode talks to the driver's own format list, not the shared-mode mixer, so every rate is a real test.
-int probeFormats(const std::wstring& deviceId) {
+struct Fmt {
+    const char* key; // --format value
+    const char* label;
+    WORD bits, valid;
+    bool isFloat;
+};
+const Fmt kFormats[] = {{"16", "16-bit", 16, 16, false}, {"24", "24-bit", 32, 24, false}, {"float", "32-bit float", 32, 32, true}};
+const DWORD kRates[] = {44100, 48000, 96000};
+
+WAVEFORMATEXTENSIBLE makeFormat(const Fmt& f, DWORD rate) {
+    WAVEFORMATEXTENSIBLE w{};
+    w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    w.Format.nChannels = 2;
+    w.Format.nSamplesPerSec = rate;
+    w.Format.wBitsPerSample = f.bits;
+    w.Format.nBlockAlign = static_cast<WORD>(2 * f.bits / 8);
+    w.Format.nAvgBytesPerSec = rate * w.Format.nBlockAlign;
+    w.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    w.Samples.wValidBitsPerSample = f.valid;
+    w.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    w.SubFormat = f.isFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+    return w;
+}
+
+bool openClient(const std::wstring& deviceId, Microsoft::WRL::ComPtr<IAudioClient>& client) {
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> mm;
     Microsoft::WRL::ComPtr<IMMDevice> dev;
-    Microsoft::WRL::ComPtr<IAudioClient> client;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&mm))) ||
-        FAILED(mm->GetDevice(deviceId.c_str(), &dev)) ||
-        FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client)))
-        return fail("could not open the device to probe formats");
+    return SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&mm))) &&
+           SUCCEEDED(mm->GetDevice(deviceId.c_str(), &dev)) &&
+           SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client));
+}
 
-    struct Fmt {
-        const char* label;
-        WORD bits, valid;
-        bool isFloat;
-    };
-    const Fmt fmts[] = {{"16-bit", 16, 16, false}, {"24-bit", 32, 24, false}, {"32-bit float", 32, 32, true}};
-    const DWORD rates[] = {44100, 48000, 96000};
+// Plays silence straight into the driver at one rate/format (exclusive mode, so the driver really runs at that
+// rate) and checks the driver consumes frames at about the device clock.
+int streamExclusive(const std::wstring& deviceId, DWORD rate, const std::string& formatKey, double seconds) {
+    const Fmt* fmt = nullptr;
+    for (const Fmt& f : kFormats)
+        if (formatKey == f.key) fmt = &f;
+    if (!fmt) return fail("--format must be 16, 24 or float");
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    if (!openClient(deviceId, client)) return fail("could not open the device");
+
+    WAVEFORMATEXTENSIBLE w = makeFormat(*fmt, rate);
+    REFERENCE_TIME period = 0;
+    if (FAILED(client->GetDevicePeriod(nullptr, &period))) return fail("could not read the device period");
+    period = (std::max)(period, static_cast<REFERENCE_TIME>(2000000)); // 200 ms: polling with coarse Windows timers must not underrun
+    HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, period, period, &w.Format, nullptr);
+    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) { // the usual exclusive-mode dance: re-ask with an aligned size
+        UINT32 frames = 0;
+        client->GetBufferSize(&frames);
+        client.Reset();
+        if (!openClient(deviceId, client)) return fail("could not reopen the device");
+        period = static_cast<REFERENCE_TIME>(10000000.0 * frames / rate + 0.5);
+        hr = client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, period, period, &w.Format, nullptr);
+    }
+    if (FAILED(hr)) {
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "the driver refused %lu Hz %s (0x%08lX)", static_cast<unsigned long>(rate),
+                      fmt->label, static_cast<unsigned long>(hr));
+        return fail(msg);
+    }
+    UINT32 bufFrames = 0;
+    Microsoft::WRL::ComPtr<IAudioRenderClient> render;
+    if (FAILED(client->GetBufferSize(&bufFrames)) || FAILED(client->GetService(IID_PPV_ARGS(&render))))
+        return fail("could not get the render service");
+
+    unsigned long long written = 0;
+    BYTE* data = nullptr;
+    if (FAILED(render->GetBuffer(bufFrames, &data)) || FAILED(render->ReleaseBuffer(bufFrames, AUDCLNT_BUFFERFLAGS_SILENT)))
+        return fail("could not prime the buffer");
+    written += bufFrames;
+    if (FAILED(client->Start())) return fail("the stream did not start");
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(seconds * 1000.0));
+    while (std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        UINT32 padding = 0;
+        if (FAILED(client->GetCurrentPadding(&padding))) return fail("lost the stream");
+        const UINT32 room = bufFrames - padding;
+        if (room == 0) continue;
+        if (FAILED(render->GetBuffer(room, &data)) || FAILED(render->ReleaseBuffer(room, AUDCLNT_BUFFERFLAGS_SILENT)))
+            return fail("could not write to the stream");
+        written += room;
+    }
+    client->Stop();
+    // The driver drains at the device clock, so what we could write is the buffer plus seconds * rate (+/- slack).
+    const double expected = seconds * rate + bufFrames;
+    if (static_cast<double>(written) < expected * 0.9 || static_cast<double>(written) > expected * 1.1) {
+        char msg[120];
+        std::snprintf(msg, sizeof msg, "the device clock ran at %.0f%% of %lu Hz", 100.0 * static_cast<double>(written) / expected,
+                      static_cast<unsigned long>(rate));
+        return fail(msg);
+    }
+    std::printf("EXCLUSIVE OK: %lu Hz %s, %llu frames consumed\n", static_cast<unsigned long>(rate), fmt->label, written);
+    return 0;
+}
+
+int probeFormats(const std::wstring& deviceId) {
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    if (!openClient(deviceId, client)) return fail("could not open the device to probe formats");
     int bad = 0;
-    for (const Fmt& f : fmts) {
-        for (DWORD r : rates) {
-            WAVEFORMATEXTENSIBLE w{};
-            w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-            w.Format.nChannels = 2;
-            w.Format.nSamplesPerSec = r;
-            w.Format.wBitsPerSample = f.bits;
-            w.Format.nBlockAlign = static_cast<WORD>(2 * f.bits / 8);
-            w.Format.nAvgBytesPerSec = r * w.Format.nBlockAlign;
-            w.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-            w.Samples.wValidBitsPerSample = f.valid;
-            w.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-            w.SubFormat = f.isFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+    for (const Fmt& f : kFormats) {
+        for (DWORD r : kRates) {
+            const WAVEFORMATEXTENSIBLE w = makeFormat(f, r);
             const bool ok = client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &w.Format, nullptr) == S_OK;
             std::printf("  %-12s %6lu Hz: %s\n", f.label, static_cast<unsigned long>(r), ok ? "yes" : "NO");
             if (!ok) ++bad;
@@ -97,7 +172,8 @@ int probeFormats(const std::wstring& deviceId) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    enum class Mode { Tone, Formats, PrintDefault, SetDefault } mode = Mode::Tone;
+    enum class Mode { Tone, Formats, PrintDefault, SetDefault, Exclusive } mode = Mode::Tone;
+    std::string formatKey = "16";
     std::wstring name = L"MaxxDSP Audio Device";
     unsigned rate = 48000;
     double seconds = 3.0, levelDb = -30.0;
@@ -109,6 +185,8 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--seconds" && hasValue) seconds = std::wcstod(argv[++i], nullptr);
         else if (a == L"--level-db" && hasValue) levelDb = std::wcstod(argv[++i], nullptr);
         else if (a == L"--formats") mode = Mode::Formats;
+        else if (a == L"--exclusive" && hasValue) { mode = Mode::Exclusive; rate = static_cast<unsigned>(std::wcstoul(argv[++i], nullptr, 10)); }
+        else if (a == L"--format" && hasValue) formatKey = narrow(argv[++i]);
         else if (a == L"--print-default") mode = Mode::PrintDefault;
         else if (a == L"--set-default") mode = Mode::SetDefault;
         else {
@@ -138,6 +216,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (mode == Mode::Formats) return probeFormats(deviceId);
+    if (mode == Mode::Exclusive) return streamExclusive(deviceId, rate, formatKey, seconds);
     if (mode == Mode::SetDefault) {
         if (!enumerator.setDefaultPlaybackEndpoint(deviceId)) return fail("could not set the default device");
         std::printf("SET-DEFAULT OK: %s\n", narrow(name).c_str());
