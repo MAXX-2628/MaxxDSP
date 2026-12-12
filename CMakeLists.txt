@@ -152,6 +152,7 @@ set_project_warnings(maxxdsp_live_tuner)
 
 add_executable(maxxdsp_aux_router
     tools/aux_router/main.cpp
+    tools/aux_router/EngineControl.cpp
 )
 target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_routing
@@ -178,6 +179,8 @@ add_executable(maxxdsp_tests
     tests/unit/Test_RouterSettings.cpp
     tests/unit/Test_QueryParam.cpp
     tests/unit/Test_ControlSpec.cpp
+    tests/unit/Test_EngineControl.cpp
+    tools/aux_router/EngineControl.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
