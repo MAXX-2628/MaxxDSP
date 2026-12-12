@@ -93,15 +93,25 @@ maxxdsp-rust/
 
 ## 4. How to Run
 
-### Option A: Running the C++ Implementation with the LANDR Pro UI
+### Option A: Running the C++ Implementation (the real engine, native window)
 ```powershell
 .\build\maxxdsp_aux_router.exe
 ```
 
-### Option B: Running the Pure Rust Implementation
+The C++ router has **no web UI and no HTTP API** any more. It opens a native Windows control window (tabs: Routing, EQ, Dynamic Bass, Compressor, Convolver; live In / AUX 1 / AUX 2 meters and compressor gain reduction). Closing the window saves your settings, restores the Windows default playback device and exits.
+
+| Flag | Effect |
+|---|---|
+| `--no-gui` | No window; run headless with a console loop (Ctrl+C to stop). |
+| `--console` | Keep the console window open next to the control window. |
+| `--settings <path>` | Load and save settings from `<path>` instead of `%APPDATA%\MaxxDSP\aux_router.json`. |
+| `--ui-smoke` | Drive every control of the window through real window messages, print `SMOKE OK: <n> checks` or `SMOKE FAIL: ...`, and exit 0 only if all passed. Combine with `--settings <scratch file>` and `--no-switch-default` so your own settings and default device are untouched. |
+| `--seconds <n>` | Exit after `n` seconds (works with and without the window). |
+
+### Option B: Running the Rust Simulator (unsupported demo)
 ```powershell
 cd 'E:\Project IT\MaxxDSP\maxxdsp-rust'
 cargo run --release
 ```
 
-Both automatically open the standalone desktop application window at `http://localhost:8080/`.
+The Rust build is an unsupported demo. It serves the LANDR-themed page (`maxxdsp-rust/web/index.html`) at `http://localhost:8080/` and does not open any audio device.
