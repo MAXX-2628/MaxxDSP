@@ -188,6 +188,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_ControlSpec.cpp
     tests/unit/Test_EngineControl.cpp
     tests/unit/Test_IngestDevice.cpp
+    tests/unit/Test_DefaultDeviceGuard.cpp
     tools/aux_router/EngineControl.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp

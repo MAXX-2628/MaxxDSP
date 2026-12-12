@@ -13,6 +13,7 @@
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
 #include "IngestDevice.hpp"
+#include "DefaultDeviceGuard.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
 #include "ControlWindow.hpp"
@@ -55,10 +56,13 @@ static std::string wideToUtf8(const std::wstring& w) {
 static std::wstring g_originalDefaultDeviceId;
 static device::DeviceEnumerator* g_pEnumerator = nullptr;
 
+static std::filesystem::path g_defaultFile; // remembers the real default while the virtual device is the default
+
 static BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
     (void)ctrlType;
     if (g_pEnumerator && !g_originalDefaultDeviceId.empty()) {
         g_pEnumerator->setDefaultPlaybackEndpoint(g_originalDefaultDeviceId);
+        if (!g_defaultFile.empty()) tools::clearOriginalDefault(g_defaultFile);
     }
     return FALSE;
 }
@@ -76,16 +80,37 @@ int main(int argc, char* argv[]) {
     device::DeviceEnumerator enumerator;
     g_pEnumerator = &enumerator;
     SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+    g_defaultFile = tools::RouterSettings::defaultPath().parent_path() / "default_device.txt";
+
+    // --restore-default: put back the Windows default device an earlier run left behind, then exit.
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) != "--restore-default") continue;
+        const std::wstring saved = tools::loadOriginalDefault(g_defaultFile);
+        if (saved.empty()) {
+            std::cout << "[OK] Nothing to restore\n";
+            return 0;
+        }
+        if (!enumerator.setDefaultPlaybackEndpoint(saved)) {
+            std::cerr << "[WARNING] Could not set the saved default device; it may have been unplugged.\n";
+        } else {
+            std::cout << "[OK] Default restored\n";
+        }
+        tools::clearOriginalDefault(g_defaultFile);
+        return 0;
+    }
 
     auto allDevices = enumerator.enumerateRenderDevices(device::EndpointState::Active);
     auto defaultDev = enumerator.getDefaultRenderDevice();
-    g_originalDefaultDeviceId = defaultDev.id;
 
     // 1. Locate Virtual Ingest Device (MaxxDSP Audio Device)
     std::vector<std::wstring> deviceNames;
     for (const auto& d : allDevices) deviceNames.push_back(d.friendlyName);
     const size_t ingestDeviceIdx = tools::findIngestIndex(deviceNames);
     const bool driverFound = ingestDeviceIdx != SIZE_MAX && tools::isDriverName(allDevices[ingestDeviceIdx].friendlyName);
+    // If a crashed run left Windows pointing at the virtual device, the real default is the one it saved.
+    g_originalDefaultDeviceId = tools::chooseOriginalDefault(
+        defaultDev.id, ingestDeviceIdx != SIZE_MAX ? allDevices[ingestDeviceIdx].id : std::wstring(),
+        tools::loadOriginalDefault(g_defaultFile));
 
     if (ingestDeviceIdx == SIZE_MAX) {
         std::cerr << "[WARNING] MaxxDSP Audio Device endpoint not detected!\n";
@@ -143,6 +168,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  --console              Keep the console window visible next to the control window\n";
             std::cout << "  --ui-smoke             Drive every control of the window, check the results, then exit\n";
             std::cout << "  --settings <file>      Use this settings file instead of %APPDATA%\\MaxxDSP\\aux_router.json\n";
+            std::cout << "  --restore-default      Put back the Windows default device a crashed run left behind, then exit\n";
             std::cout << "  --no-switch-default    Do not change Windows default playback device\n";
             std::cout << "  --autostart            Start immediately without confirmation prompt\n";
             std::cout << "  --synth                Start in 50Hz+800Hz test tone synth mode\n";
@@ -284,6 +310,8 @@ int main(int argc, char* argv[]) {
     // Switch Windows default audio device to MaxxDSP Audio Device
     if (autoSwitchDefault && ingestDeviceIdx != SIZE_MAX) {
         if (enumerator.setDefaultPlaybackEndpoint(allDevices[ingestDeviceIdx].id)) {
+            if (g_originalDefaultDeviceId != allDevices[ingestDeviceIdx].id)
+                tools::saveOriginalDefault(g_defaultFile, g_originalDefaultDeviceId);
             std::wcout << L"[OK] Switched Windows Default Audio Device to: "
                        << allDevices[ingestDeviceIdx].friendlyName << L"\n";
             std::cout << "     All Windows media & games now stream directly into MaxxDSP!\n\n";
@@ -1181,6 +1209,7 @@ int main(int argc, char* argv[]) {
     if (!g_originalDefaultDeviceId.empty()) {
         std::cout << "Restoring Windows default audio endpoint...\n";
         enumerator.setDefaultPlaybackEndpoint(g_originalDefaultDeviceId);
+        tools::clearOriginalDefault(g_defaultFile);
         std::cout << "[OK] Windows default audio endpoint restored.\n";
     }
 
