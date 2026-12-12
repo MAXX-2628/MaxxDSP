@@ -170,6 +170,10 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
 )
 set_project_warnings(maxxdsp_aux_router)
 
+add_executable(maxxdsp_devinst tools/devinst/main.cpp)
+target_link_libraries(maxxdsp_devinst PRIVATE setupapi newdev)
+set_project_warnings(maxxdsp_devinst)
+
 add_executable(maxxdsp_driver_selftest tools/driver_selftest/main.cpp)
 target_link_libraries(maxxdsp_driver_selftest PRIVATE maxxdsp_device)
 set_project_warnings(maxxdsp_driver_selftest)

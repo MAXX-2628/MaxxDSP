@@ -1,21 +1,34 @@
-# MaxxDSP Virtual Audio Device (VAD) Driver Staging
+# MaxxDSP Virtual Audio Device driver
 
-This directory contains the driver package specification, INF configuration, and deployment scripts for the MaxxDSP Virtual Audio Device.
+`maxxdsp_vad/` is the kernel driver: a render-only PortCls/WaveRT virtual speaker. Windows lists it as
+**Speakers (MaxxDSP Audio Device)**; apps play to it, the driver discards the frames at device-clock pace, and the
+router reads them back by WASAPI loopback. All DSP and routing stay in user space.
 
-## Stability & Safety Guidelines
+It is derived from Microsoft's `simpleaudiosample` (MS-PL, see `maxxdsp_vad/LICENSE-THIRD-PARTY.md`), reduced to one
+stereo render endpoint (44.1/48/96 kHz; 16-bit, 24-bit and 32-bit float PCM). No capture endpoint, no custom IOCTL.
+Why PortCls and not ACX: ACX failed to start on a stock Windows 10 22H2, see `docs/driver-dev-setup.md`.
 
-Per the MaxxDSP Risk Register (`RISK_REGISTER.md`, R-002 and R-003):
-1. **Isolated Test Machine / VM**:
-   - Kernel-mode drivers should always be tested on a dedicated test machine, virtual machine (Hyper-V / VirtualBox), or secondary boot environment.
-   - Do NOT disable Secure Boot or enable `TESTSIGNING` on primary production workstations.
-2. **Microsoft Driver Verifier**:
-   - Always run Driver Verifier (`verifier.exe`) against `maxxdsp_vad.sys` during development to catch IRQL violations, deadlocks, and pool leaks before testing user-mode routing.
-3. **Keep Kernel Footprint Minimal**:
-   - As per `ARCHITECTURE.md`, routing matrices, biquad filters, crossover logic, and configuration parsing live **100% in user space** (`maxxdsp-dsp`, `maxxdsp-routing`, `maxxdsp-service`). The driver only exposes the virtual streaming render endpoint to Windows.
+## Build
 
-## Driver Package Layout
+On the driver build machine (`docs/driver-dev-setup.md`): `tools\scripts\build_driver.cmd src\driver\maxxdsp_vad\MaxxdspVad.sln`.
+Output: `maxxdsp_vad\x64\Release\package\maxxdsp_vad.{sys,inf,cat}`, test-signed by the WDK.
+`maxxdsp_vad.inx` is the tracked INF source; `*.inf` is generated and git-ignored.
 
-- `maxxdsp_vad.inf`: WDF/PortCls audio miniport installation definition.
-- `tools/scripts/create_test_cert.ps1`: Self-signed test certificate generator.
-- `tools/scripts/install_driver.ps1`: Automated staging via `pnputil.exe`.
-- `tools/scripts/uninstall_driver.ps1`: Clean driver uninstallation and package purge.
+## Install / remove
+
+`tools\scripts\install_driver.ps1` and `uninstall_driver.ps1` (elevated). Windows 10 has no `pnputil /add-device`, so
+`tools\devinst` (`maxxdsp_devinst.exe`, SetupAPI) creates the `ROOT\MaxxDSPAudio` device and binds the driver; it is
+safe to run twice and leaves exactly one device. The installer ships `maxxdsp_devinst.exe` next to the scripts.
+
+## Test
+
+`tools\scripts\vm_driver_test.ps1`, elevated, **on the test machine only** (test-signing on, test certificate trusted).
+It prints `VM TEST OK: <n> checks`. The router crash / `--restore-default` checks need a logged-in desktop session
+(Windows refuses default-device changes from SSH); without one they are reported as SKIPPED.
+
+## Safety
+
+- Never load an unsigned or test-signed driver on a machine you use daily. Use a spare PC or VM, take a restore
+  point first, and never turn off Secure Boot or turn on test-signing elsewhere.
+- Run Driver Verifier against `maxxdsp_vad.sys` before trusting a build.
+- Shipping to other people needs a Microsoft-signed package (EV certificate + Partner Center), see the plan, Task 8.

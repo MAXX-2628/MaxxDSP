@@ -5,10 +5,16 @@
 //
 // Exit codes: 0 = SELFTEST OK, 1 = SELFTEST FAIL, 2 = SELFTEST NO DEVICE.
 
+#define NOMINMAX
 #include "Tone.hpp"
 #include "device/DeviceEnumerator.hpp"
 #include "device/WasapiCaptureClient.hpp"
 #include "device/WasapiPlaybackClient.hpp"
+
+#include <audioclient.h>
+#include <ksmedia.h>
+#include <mmdeviceapi.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,9 +49,55 @@ int fail(const std::string& reason) {
     return 1;
 }
 
+// Asks the device, in exclusive mode, whether it takes stereo PCM at each rate/format the driver promises.
+// Exclusive mode talks to the driver's own format list, not the shared-mode mixer, so every rate is a real test.
+int probeFormats(const std::wstring& deviceId) {
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> mm;
+    Microsoft::WRL::ComPtr<IMMDevice> dev;
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&mm))) ||
+        FAILED(mm->GetDevice(deviceId.c_str(), &dev)) ||
+        FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client)))
+        return fail("could not open the device to probe formats");
+
+    struct Fmt {
+        const char* label;
+        WORD bits, valid;
+        bool isFloat;
+    };
+    const Fmt fmts[] = {{"16-bit", 16, 16, false}, {"24-bit", 32, 24, false}, {"32-bit float", 32, 32, true}};
+    const DWORD rates[] = {44100, 48000, 96000};
+    int bad = 0;
+    for (const Fmt& f : fmts) {
+        for (DWORD r : rates) {
+            WAVEFORMATEXTENSIBLE w{};
+            w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            w.Format.nChannels = 2;
+            w.Format.nSamplesPerSec = r;
+            w.Format.wBitsPerSample = f.bits;
+            w.Format.nBlockAlign = static_cast<WORD>(2 * f.bits / 8);
+            w.Format.nAvgBytesPerSec = r * w.Format.nBlockAlign;
+            w.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+            w.Samples.wValidBitsPerSample = f.valid;
+            w.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+            w.SubFormat = f.isFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+            const bool ok = client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &w.Format, nullptr) == S_OK;
+            std::printf("  %-12s %6lu Hz: %s\n", f.label, static_cast<unsigned long>(r), ok ? "yes" : "NO");
+            if (!ok) ++bad;
+        }
+    }
+    if (bad) {
+        std::printf("FORMATS FAIL: %d of 9 formats are not accepted\n", bad);
+        return 1;
+    }
+    std::printf("FORMATS OK: 16/24-bit PCM and 32-bit float at 44100, 48000, 96000 Hz\n");
+    return 0;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    enum class Mode { Tone, Formats, PrintDefault, SetDefault } mode = Mode::Tone;
     std::wstring name = L"MaxxDSP Audio Device";
     unsigned rate = 48000;
     double seconds = 3.0, levelDb = -30.0;
@@ -56,8 +108,12 @@ int wmain(int argc, wchar_t** argv) {
         else if (a == L"--rate" && hasValue) rate = static_cast<unsigned>(std::wcstoul(argv[++i], nullptr, 10));
         else if (a == L"--seconds" && hasValue) seconds = std::wcstod(argv[++i], nullptr);
         else if (a == L"--level-db" && hasValue) levelDb = std::wcstod(argv[++i], nullptr);
+        else if (a == L"--formats") mode = Mode::Formats;
+        else if (a == L"--print-default") mode = Mode::PrintDefault;
+        else if (a == L"--set-default") mode = Mode::SetDefault;
         else {
-            std::printf("usage: maxxdsp_driver_selftest [--device <name>] [--rate <Hz>] [--seconds <n>] [--level-db <dBFS>]\n");
+            std::printf("usage: maxxdsp_driver_selftest [--device <name>] [--rate <Hz>] [--seconds <n>] [--level-db <dBFS>]\n"
+                        "       maxxdsp_driver_selftest --formats | --print-default | --set-default [--device <name>]\n");
             return a == L"--help" ? 0 : 1;
         }
     }
@@ -65,6 +121,10 @@ int wmain(int argc, wchar_t** argv) {
         return fail("argument out of range (rate 8000-192000, seconds 1-60, level-db -90..0)");
 
     device::DeviceEnumerator enumerator;
+    if (mode == Mode::PrintDefault) { // for the install test: which device Windows is using right now
+        std::printf("DEFAULT: %s\n", narrow(enumerator.getDefaultRenderDevice().friendlyName).c_str());
+        return 0;
+    }
     std::wstring deviceId;
     for (const auto& d : enumerator.enumerateRenderDevices()) {
         if (containsNoCase(d.friendlyName, name)) {
@@ -75,6 +135,13 @@ int wmain(int argc, wchar_t** argv) {
     if (deviceId.empty()) {
         std::printf("SELFTEST NO DEVICE: %s\n", narrow(name).c_str());
         return 2;
+    }
+
+    if (mode == Mode::Formats) return probeFormats(deviceId);
+    if (mode == Mode::SetDefault) {
+        if (!enumerator.setDefaultPlaybackEndpoint(deviceId)) return fail("could not set the default device");
+        std::printf("SET-DEFAULT OK: %s\n", narrow(name).c_str());
+        return 0;
     }
 
     // Capture first so the first tone samples are not lost.

@@ -11,6 +11,9 @@
 #ifndef SourceExe
   #define SourceExe "..\build\maxxdsp_aux_router.exe"
 #endif
+#ifndef DevInstExe
+  #define DevInstExe "..\build\maxxdsp_devinst.exe"
+#endif
 #define AppName "MaxxDSP"
 #define AppVersion "0.1.0"
 
@@ -44,6 +47,7 @@ Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (a
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef DriverDir
 Source: "{#DriverDir}\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
+Source: "{#DevInstExe}"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "..\tools\scripts\install_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "..\tools\scripts\uninstall_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
 #endif
