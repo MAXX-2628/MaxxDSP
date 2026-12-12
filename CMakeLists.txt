@@ -175,6 +175,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_NamedPipeIpc.cpp
     tests/unit/Test_ProfileManager.cpp
     tests/unit/Test_ModuleChain.cpp
+    tests/unit/Test_RouterSettings.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
     tests/dsp/Test_Limiter.cpp
