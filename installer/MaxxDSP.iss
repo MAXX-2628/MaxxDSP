@@ -4,8 +4,9 @@
 ;   ISCC.exe /DSourceExe="<path>\maxxdsp_aux_router.exe" installer\MaxxDSP.iss
 ; The installer is written to installer\Output\MaxxDSP-Setup-<version>.exe.
 ;
-; Installs only the router. The virtual audio driver in src/driver is staging only and is not
-; installed here; without it the router captures from the Windows default device instead.
+; Installs the router. Add /DDriverDir="<folder with the signed driver package>" to also offer the
+; virtual audio device (a "Virtual audio device" task, installed elevated). Without the driver the
+; router captures from the Windows default device instead.
 
 #ifndef SourceExe
   #define SourceExe "..\build\maxxdsp_aux_router.exe"
@@ -35,9 +36,17 @@ CloseApplications=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+#ifdef DriverDir
+Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights)"; GroupDescription: "Virtual audio device:"
+#endif
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef DriverDir
+Source: "{#DriverDir}\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
+Source: "..\tools\scripts\install_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
+Source: "..\tools\scripts\uninstall_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\MaxxDSP"; Filename: "{app}\maxxdsp_aux_router.exe"
@@ -46,3 +55,43 @@ Name: "{autodesktop}\MaxxDSP"; Filename: "{app}\maxxdsp_aux_router.exe"; Tasks: 
 
 [Run]
 Filename: "{app}\maxxdsp_aux_router.exe"; Description: "Launch MaxxDSP"; Flags: nowait postinstall skipifsilent
+
+#ifdef DriverDir
+[UninstallRun]
+; Give the Windows default device back before the virtual device disappears, then remove the driver.
+Filename: "{app}\maxxdsp_aux_router.exe"; Parameters: "--restore-default"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreDefault"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\driver\uninstall_driver.ps1"""; Verb: "runas"; Flags: runhidden waituntilterminated shellexec; RunOnceId: "RemoveDriver"; Check: DriverScriptsPresent
+
+[Code]
+function DriverScriptsPresent: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\driver\uninstall_driver.ps1'));
+end;
+
+// A failed driver install must not fail the app install: tell the user why and carry on.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Rc: Integer;
+  LogFile, Reason: String;
+  Lines: TArrayOfString;
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('installdriver') then
+  begin
+    LogFile := ExpandConstant('{tmp}\maxxdsp_driver_install.txt');
+    DeleteFile(LogFile);
+    if (not ShellExec('runas', 'powershell.exe',
+        '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\driver\install_driver.ps1') +
+        '" -InfPath "' + ExpandConstant('{app}\driver\maxxdsp_vad.inf') + '" -LogFile "' + LogFile + '"',
+        '', SW_HIDE, ewWaitUntilTerminated, Rc)) or ((Rc <> 0) and (Rc <> 3010)) then
+    begin
+      Reason := 'the installer could not be started (administrator rights were declined?)';
+      if LoadStringsFromFile(LogFile, Lines) and (GetArrayLength(Lines) > 0) then
+        Reason := Lines[0];
+      SuppressibleMsgBox('MaxxDSP was installed, but the virtual audio device could not be installed:' + #13#10 + #13#10 +
+        Reason + #13#10 + #13#10 +
+        'MaxxDSP still works: it will capture the Windows default device instead.',
+        mbInformation, MB_OK, IDOK);
+    end;
+  end;
+end;
+#endif

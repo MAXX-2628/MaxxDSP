@@ -1,31 +1,35 @@
 <#
 .SYNOPSIS
-    Deploy and register the MaxxDSP driver package using PnPUtil.
+    Stage and install the MaxxDSP driver package with PnPUtil.
 .DESCRIPTION
-    Uses Microsoft Windows pnputil.exe to safely stage, install, and activate the driver package.
+    Safe to run again: pnputil keeps one package per INF version, so a second run leaves one driver.
+    Exit code: 0 = installed, 3010 = installed (reboot recommended), 1 = failed (one-line reason on stdout).
 #>
 
 param(
-    [string]$InfPath = "$PSScriptRoot\..\..\src\driver\maxxdsp_vad.inf"
+    [string]$InfPath = "$PSScriptRoot\..\..\src\driver\maxxdsp_vad\maxxdsp_vad.inf",
+    [string]$LogFile = ""   # when set, the one-line failure reason is also written here (the installer shows it)
 )
 
-$ErrorActionPreference = "Stop"
-
-if (-not (Test-Path $InfPath)) {
-    throw "Driver INF file not found at: $InfPath"
+function Fail([string]$reason) {
+    Write-Host "Driver install failed: $reason"
+    if ($LogFile) { Set-Content -LiteralPath $LogFile -Value $reason -Encoding UTF8 }
+    exit 1
 }
 
-Write-Host "==> Staging and Installing MaxxDSP Driver Package..." -ForegroundColor Cyan
-Write-Host "    INF Path: $InfPath"
+if (-not (Test-Path -LiteralPath $InfPath)) { Fail "Driver INF not found: $InfPath" }
 
-$result = pnputil.exe /add-driver "$InfPath" /install 2>&1
-$result | ForEach-Object { Write-Host "    $_" }
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { Fail "administrator rights are required" }
 
-if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq 3010) {
-    Write-Host "[OK] Driver package staged successfully." -ForegroundColor Green
-    if ($LASTEXITCODE -eq 3010) {
-        Write-Host "     (Reboot recommended to complete activation)" -ForegroundColor Yellow
-    }
-} else {
-    Write-Host "[NOTE] PnPUtil exit code $LASTEXITCODE. Run as Administrator on an isolated test machine." -ForegroundColor Yellow
+$out = & pnputil.exe /add-driver "$InfPath" /install 2>&1 | ForEach-Object { "$_" }
+$code = $LASTEXITCODE
+$out | ForEach-Object { Write-Host "    $_" }
+
+if ($code -eq 0 -or $code -eq 3010) {
+    Write-Host "[OK] MaxxDSP driver installed."
+    exit $code
 }
+$reason = ($out | Where-Object { $_.Trim() } | Select-Object -Last 1)
+Fail ("pnputil exit code $code" + $(if ($reason) { ": $($reason.Trim())" } else { "" }))
