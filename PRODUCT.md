@@ -42,7 +42,7 @@ People running a PC with separate outputs for speakers and a subwoofer (two soun
 
 ## Install and run
 
-Run `MaxxDSP-Setup-0.1.0.exe`. It installs for the current user (no admin rights needed), adds a Start Menu entry and needs nothing else installed. Then launch MaxxDSP from the Start Menu.
+Run `dist/MaxxDSP-Setup-0.1.0.exe`. It installs for the current user (no admin rights needed), adds a Start Menu entry and needs nothing else installed. Then launch MaxxDSP from the Start Menu.
 
 Command line (for scripts and testing):
 
@@ -86,5 +86,6 @@ ISCC.exe /DSourceExe="build\maxxdsp_aux_router.exe" installer\MaxxDSP.iss
 | `src/` | DSP, routing, device and config libraries |
 | `tests/` | C++ unit tests |
 | `installer/MaxxDSP.iss` | Inno Setup installer script |
+| `dist/` | The built installer, `MaxxDSP-Setup-0.1.0.exe` |
 | `maxxdsp-rust/` | Rust simulator demo (unsupported) |
 | `MaxxDSP_Project_Docs/` | Project planning documents |
