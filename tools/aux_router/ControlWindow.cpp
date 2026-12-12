@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <uxtheme.h>
+#include <vsstyle.h>
 
 #include "ControlWindow.hpp"
 
@@ -76,7 +78,82 @@ private:
     int exitCode_ = 0;
     Snapshot last_{};
 
+    // ---- control ids and bindings (shared by every page, and by the smoke driver) ----
+    enum Id : int {
+        kSliderBase = 1000,   // + int(Ctl)
+        kCheckBase = 2000,    // + int(Toggle)
+        kModeCombo = 3001, kSlopeCombo, kProfileCombo, kAux1Dev, kAux2Dev, kConvProfileCombo,
+        kSolo1 = 3101, kSolo2, kUnmute, kReset, kDynQuick,
+        kEqPresetBase = 3200, // + index into kEqPresets
+        kCompPresetBase = 3300 // + index into kCompPresets
+    };
+    struct Binding { enum Kind { Slider, Check, Combo } kind; int id; HWND h; HWND label; };
+    std::vector<Binding> bindings_;
+    HWND draggingSlider_ = nullptr;
+    inline static HBRUSH pageBrush_ = nullptr; // the visual-style colour of a tab body, so pages blend in
+
+    void makePageBrush() {
+        if (pageBrush_) { DeleteObject(pageBrush_); pageBrush_ = nullptr; }
+        HTHEME th = OpenThemeData(tab_, L"TAB");
+        if (!th) return;
+        HDC sdc = GetDC(hwnd_);
+        HDC mem = CreateCompatibleDC(sdc);
+        HBITMAP bm = CreateCompatibleBitmap(sdc, 40, 40);
+        HGDIOBJ old = SelectObject(mem, bm);
+        RECT r{0, 0, 40, 40};
+        if (SUCCEEDED(DrawThemeBackground(th, mem, TABP_BODY, 0, &r, nullptr))) pageBrush_ = CreateSolidBrush(GetPixel(mem, 20, 20));
+        SelectObject(mem, old);
+        DeleteObject(bm);
+        DeleteDC(mem);
+        ReleaseDC(hwnd_, sdc);
+        CloseThemeData(th);
+    }
+
     int px(int v) const { return scaleDpi(v, dpi_); }
+
+    HWND make(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
+        HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), parent,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        return c;
+    }
+    void addLabel(HWND page, const std::wstring& text, int x, int y, int w) {
+        make(page, L"STATIC", text.c_str(), SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, -1);
+    }
+    // Label + trackbar + value text for one numeric control; the range comes from ControlSpec.
+    void addSlider(HWND page, Ctl c, int x, int y, int w) {
+        const Spec& s = spec(c);
+        addLabel(page, widen(s.label), x, y, 116);
+        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + 118, y, w - 118 - 76, 24,
+                       kSliderBase + static_cast<int>(c));
+        SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
+        SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
+        HWND val = make(page, L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE, x + w - 72, y, 72, 22, -1);
+        bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
+    }
+    void addCheck(HWND page, Toggle t, const wchar_t* text, int x, int y, int w) {
+        HWND b = make(page, L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, 22, kCheckBase + static_cast<int>(t));
+        bindings_.push_back({Binding::Check, static_cast<int>(t), b, nullptr});
+    }
+    // items[i] shows items[i].first and carries items[i].second as its data value.
+    void addCombo(HWND page, int id, const std::vector<std::pair<std::wstring, int>>& items, int x, int y, int w) {
+        HWND cb = make(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 220, id);
+        for (const auto& it : items) {
+            const LRESULT i = SendMessageW(cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(it.first.c_str()));
+            SendMessageW(cb, CB_SETITEMDATA, static_cast<WPARAM>(i), it.second);
+        }
+        bindings_.push_back({Binding::Combo, id, cb, nullptr});
+    }
+    HWND addButton(HWND page, int id, const wchar_t* text, int x, int y, int w) {
+        return make(page, L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y, w, 26, id);
+    }
+
+    HWND findControl(Ctl c) const { return findBinding(Binding::Slider, static_cast<int>(c)); }
+    HWND findControl(Toggle t) const { return findBinding(Binding::Check, static_cast<int>(t)); }
+    HWND findBinding(Binding::Kind k, int id) const {
+        for (const auto& b : bindings_) if (b.kind == k && b.id == id) return b.h;
+        return nullptr;
+    }
     int currentDpi() const { return opt_.dpiOverride > 0 ? opt_.dpiOverride : static_cast<int>(GetDpiForWindow(hwnd_)); }
 
     static void registerClasses() {
@@ -114,6 +191,8 @@ private:
 
     void buildLayout() {
         const int sel = tab_ ? TabCtrl_GetCurSel(tab_) : 0;
+        bindings_.clear();
+        draggingSlider_ = nullptr;
         for (HWND p : pages_) if (p) DestroyWindow(p);
         if (tab_) DestroyWindow(tab_);
         pages_.fill(nullptr);
@@ -128,6 +207,7 @@ private:
             item.pszText = const_cast<wchar_t*>(kTabNames[i]);
             SendMessageW(tab_, TCM_INSERTITEMW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&item));
         }
+        makePageBrush();
         RECT body{};
         GetWindowRect(tab_, &body);
         MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&body), 2);
@@ -147,7 +227,40 @@ private:
     }
 
     // Page contents are added by the tasks that own them; each takes the page window and fills it.
-    void buildRoutingPage(HWND) {}
+    void buildRoutingPage(HWND p) {
+        const int lx = 12, lw = 420, rx = 452, rw = 410;
+        addLabel(p, L"Routing mode", lx, 12, 110);
+        addCombo(p, kModeCombo, {{L"Dual split (AUX 1 highs, AUX 2 bass)", 0}, {L"Split stereo (L highs, R bass)", 1},
+                                 {L"2.1 blend on AUX 1", 2}, {L"Solo woofer (bass only)", 3}, {L"Solo satellites (highs only)", 4}},
+                 lx + 118, 12, lw - 118);
+        addLabel(p, L"Woofer slope", lx, 44, 110);
+        addCombo(p, kSlopeCombo, {{L"12 dB/oct", 2}, {L"24 dB/oct", 4}, {L"48 dB/oct", 8}}, lx + 118, 44, lw - 118);
+        addLabel(p, L"Woofer curve", lx, 76, 110);
+        addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
+                 lx + 118, 76, lw - 118);
+        int y = 118;
+        for (Ctl c : {Ctl::Crossover, Ctl::WooferKneeQ, Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ, Ctl::WooferGain,
+                      Ctl::BassBoost, Ctl::AntiRumbleFreq}) {
+            addSlider(p, c, lx, y, lw);
+            y += 32;
+        }
+        addCheck(p, Toggle::AntiRumble, L"Anti-rumble high-pass on the woofer", lx, y + 4, lw);
+
+        y = 118;
+        for (Ctl c : {Ctl::Aux1Gain, Ctl::Aux1Bass, Ctl::Aux1Treble, Ctl::MasterGain}) {
+            addSlider(p, c, rx, y, rw);
+            y += 32;
+        }
+        y += 8;
+        addCheck(p, Toggle::Aux1Mute, L"Mute AUX 1", rx, y, 190);
+        addCheck(p, Toggle::Aux2Mute, L"Mute AUX 2 (woofer)", rx + 200, y, 200);
+        addCheck(p, Toggle::Phase, L"Invert woofer phase", rx, y + 30, 190);
+        addCheck(p, Toggle::TestTone, L"Test tone (50 Hz + 800 Hz)", rx + 200, y + 30, 210);
+        addCheck(p, Toggle::SatHp, L"AUX 1 full range (no high-pass)", rx, y + 60, 300);
+        addButton(p, kSolo1, L"Solo AUX 1", rx, y + 100, 120);
+        addButton(p, kSolo2, L"Solo AUX 2", rx + 130, y + 100, 120);
+        addButton(p, kUnmute, L"Unmute all", rx + 260, y + 100, 120);
+    }
     void buildEqPage(HWND) {}
     void buildDynBassPage(HWND) {}
     void buildCompressorPage(HWND) {}
@@ -164,7 +277,101 @@ private:
         RECT h{0, 0, px(kClientW), px(kHeaderH)};
         InvalidateRect(hwnd_, &h, FALSE);
     }
-    void refreshControls(const Snapshot&) {}
+    // Copies engine state into the controls. Never calls the engine, so it cannot feed back; a slider that
+    // is being dragged keeps the user's position.
+    void refreshControls(const Snapshot& s) {
+        for (const auto& b : bindings_) {
+            switch (b.kind) {
+                case Binding::Slider: {
+                    const Ctl c = static_cast<Ctl>(b.id);
+                    const float v = snapshotValue(s, c);
+                    if (b.h != draggingSlider_) {
+                        const int pos = sliderPos(c, v);
+                        if (static_cast<int>(SendMessageW(b.h, TBM_GETPOS, 0, 0)) != pos) SendMessageW(b.h, TBM_SETPOS, TRUE, pos);
+                        setText(b.label, widen(formatValue(c, v)));
+                    }
+                    break;
+                }
+                case Binding::Check: {
+                    const bool on = snapshotToggle(s, static_cast<Toggle>(b.id));
+                    if ((SendMessageW(b.h, BM_GETCHECK, 0, 0) == BST_CHECKED) != on)
+                        SendMessageW(b.h, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+                    break;
+                }
+                case Binding::Combo: {
+                    const int want = comboWanted(b.id, s);
+                    if (want < 0) break;
+                    const int n = static_cast<int>(SendMessageW(b.h, CB_GETCOUNT, 0, 0));
+                    for (int i = 0; i < n; ++i) {
+                        if (static_cast<int>(SendMessageW(b.h, CB_GETITEMDATA, static_cast<WPARAM>(i), 0)) == want) {
+                            if (static_cast<int>(SendMessageW(b.h, CB_GETCURSEL, 0, 0)) != i) SendMessageW(b.h, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    static void setText(HWND h, const std::wstring& t) {
+        wchar_t cur[64] = {};
+        GetWindowTextW(h, cur, 64);
+        if (t != cur) SetWindowTextW(h, t.c_str());
+    }
+    // The itemdata the combo should show for the current engine state (-1 = not engine-driven).
+    int comboWanted(int id, const Snapshot& s) const {
+        switch (id) {
+            case kModeCombo: return s.routingMode;
+            case kSlopeCombo: return s.wooferSlopeOrder;
+            case kProfileCombo: return s.wooferProfile;
+            default: return -1;
+        }
+    }
+
+    // ---- user input ----
+    void onSlider(HWND tb, WPARAM w) {
+        const int id = GetDlgCtrlID(tb) - kSliderBase;
+        if (id < 0 || id >= static_cast<int>(Ctl::Count)) return;
+        const Ctl c = static_cast<Ctl>(id);
+        const WORD code = LOWORD(w);
+        if (code == TB_THUMBTRACK) draggingSlider_ = tb;
+        const int pos = static_cast<int>(SendMessageW(tb, TBM_GETPOS, 0, 0));
+        const float v = valueFromPos(c, pos);
+        rc_.setValue(c, v);
+        for (const auto& b : bindings_) if (b.h == tb) setText(b.label, widen(formatValue(c, v)));
+        if (code == TB_ENDTRACK) draggingSlider_ = nullptr;
+    }
+    int comboData(int id) const {
+        const HWND cb = findBinding(Binding::Combo, id);
+        const LRESULT i = SendMessageW(cb, CB_GETCURSEL, 0, 0);
+        return i < 0 ? -1 : static_cast<int>(SendMessageW(cb, CB_GETITEMDATA, static_cast<WPARAM>(i), 0));
+    }
+    void onCommand(WPARAM w, LPARAM l) {
+        const int id = LOWORD(w), code = HIWORD(w);
+        if (id >= kCheckBase && id < kCheckBase + static_cast<int>(Toggle::Count) && code == BN_CLICKED) {
+            rc_.setToggle(static_cast<Toggle>(id - kCheckBase), SendMessageW(reinterpret_cast<HWND>(l), BM_GETCHECK, 0, 0) == BST_CHECKED);
+            return;
+        }
+        if (code == CBN_SELCHANGE) {
+            const int v = comboData(id);
+            if (v < 0) return;
+            switch (id) {
+                case kModeCombo: rc_.setRoutingMode(v); break;
+                case kSlopeCombo: rc_.setWooferSlope(v); break;
+                case kProfileCombo: rc_.setWooferProfile(v); break;
+                default: break;
+            }
+            return;
+        }
+        if (code == BN_CLICKED) {
+            switch (id) {
+                case kSolo1: rc_.solo(1); break;
+                case kSolo2: rc_.solo(2); break;
+                case kUnmute: rc_.unmuteAll(); break;
+                default: break;
+            }
+        }
+    }
 
     // ---- header: four meters, double-buffered ----
     void paintHeader(HDC hdc) {
@@ -241,7 +448,13 @@ private:
                 return SendMessageW(GetParent(h), m, w, l);
             case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
                 SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
-                return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+                return reinterpret_cast<LRESULT>(pageBrush_ ? pageBrush_ : GetSysColorBrush(COLOR_WINDOW));
+            case WM_ERASEBKGND: {
+                RECT r;
+                GetClientRect(h, &r);
+                FillRect(reinterpret_cast<HDC>(w), &r, pageBrush_ ? pageBrush_ : GetSysColorBrush(COLOR_WINDOW));
+                return 1;
+            }
             default: return DefWindowProcW(h, m, w, l);
         }
     }
@@ -269,6 +482,12 @@ private:
                 EndPaint(h, &ps);
                 return 0;
             }
+            case WM_HSCROLL: case WM_VSCROLL:
+                onSlider(reinterpret_cast<HWND>(l), w);
+                return 0;
+            case WM_COMMAND:
+                onCommand(w, l);
+                return 0;
             case WM_NOTIFY: {
                 auto* nh = reinterpret_cast<NMHDR*>(l);
                 if (nh->hwndFrom == tab_ && nh->code == TCN_SELCHANGE) selectTab(TabCtrl_GetCurSel(tab_));

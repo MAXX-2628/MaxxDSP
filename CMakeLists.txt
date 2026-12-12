@@ -161,6 +161,7 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_device
     maxxdsp_config
     comctl32
+    uxtheme
     user32
     gdi32
 )
