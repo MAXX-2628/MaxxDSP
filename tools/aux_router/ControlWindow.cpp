@@ -294,8 +294,27 @@ private:
         addSlider(p, Ctl::DynBassIntensity, 12, 92, 560);
         addButton(p, kDynQuick, L"Studio Punch (80 Hz + 45 %)", 12, 140, 240);
     }
-    void buildCompressorPage(HWND) {}
-    void buildConvolverPage(HWND) {}
+    void buildCompressorPage(HWND p) {
+        addCheck(p, Toggle::Comp, L"Compressor enabled", 12, 12, 300);
+        int y = 56;
+        for (Ctl c : {Ctl::CompThreshold, Ctl::CompRatio, Ctl::CompAttack, Ctl::CompRelease, Ctl::CompMakeup}) {
+            addSlider(p, c, 12, y, 560);
+            y += 36;
+        }
+        addLabel(p, L"Presets", 12, y + 12, 80);
+        for (size_t i = 0; i < kCompPresets.size(); ++i) {
+            addButton(p, kCompPresetBase + static_cast<int>(i), widen(kCompPresets[i].name).c_str(),
+                      100 + static_cast<int>(i) * 170, y + 10, 160);
+        }
+    }
+    void buildConvolverPage(HWND p) {
+        addCheck(p, Toggle::Convolver, L"Convolver enabled", 12, 12, 300);
+        addLabel(p, L"Room profile", 12, 56, 110);
+        addCombo(p, kConvProfileCombo,
+                 {{L"Neutral reference", 0}, {L"Warm studio room", 1}, {L"Cinema spatial space", 2}, {L"Subwoofer room match", 3}},
+                 130, 56, 300);
+        addSlider(p, Ctl::ConvWetDry, 12, 100, 560);
+    }
 
     void selectTab(int i) {
         TabCtrl_SetCurSel(tab_, i);
@@ -355,6 +374,7 @@ private:
             case kModeCombo: return s.routingMode;
             case kSlopeCombo: return s.wooferSlopeOrder;
             case kProfileCombo: return s.wooferProfile;
+            case kConvProfileCombo: return s.convolverProfile;
             default: return -1;
         }
     }
@@ -390,6 +410,7 @@ private:
                 case kModeCombo: rc_.setRoutingMode(v); break;
                 case kSlopeCombo: rc_.setWooferSlope(v); break;
                 case kProfileCombo: rc_.setWooferProfile(v); break;
+                case kConvProfileCombo: rc_.setConvolverProfile(v); break;
                 default: break;
             }
             return;
@@ -404,6 +425,14 @@ private:
                     rc_.setValue(Ctl::DynBassIntensity, 0.45f);
                     break;
                 default:
+                    if (id >= kCompPresetBase && id < kCompPresetBase + static_cast<int>(kCompPresets.size())) {
+                        const CompPreset& p = kCompPresets[static_cast<size_t>(id - kCompPresetBase)];
+                        rc_.setValue(Ctl::CompThreshold, p.threshold);
+                        rc_.setValue(Ctl::CompRatio, p.ratio);
+                        rc_.setValue(Ctl::CompAttack, p.attack);
+                        rc_.setValue(Ctl::CompRelease, p.release);
+                        rc_.setValue(Ctl::CompMakeup, p.makeup);
+                    }
                     if (id >= kEqPresetBase && id < kEqPresetBase + static_cast<int>(std::size(kEqPresets)))
                         rc_.loadEqPreset(kEqPresets[id - kEqPresetBase].id);
                     break;

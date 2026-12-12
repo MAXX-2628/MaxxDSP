@@ -113,6 +113,13 @@ inline float valueFromPos(Ctl c, int pos) {
     return clampValue(c, s.min + static_cast<float>(std::clamp(pos, 0, sliderMax(c))) * s.step);
 }
 
+struct CompPreset { const char* name; float threshold, ratio, attack, release, makeup; };
+inline constexpr std::array<CompPreset, 3> kCompPresets = {{
+    {"Mix Glue", -14.0f, 2.5f, 30.0f, 100.0f, 1.8f},
+    {"Punchy Slam", -18.0f, 4.0f, 10.0f, 150.0f, 3.5f},
+    {"Gentle Leveler", -10.0f, 1.8f, 40.0f, 200.0f, 1.0f},
+}};
+
 // A vertical trackbar has position 0 at the top, so the maximum value must map to position 0.
 inline int trackbarPosVertical(Ctl c, float v) { return sliderMax(c) - sliderPos(c, v); }
 inline float valueFromTrackbarVertical(Ctl c, int pos) { return valueFromPos(c, sliderMax(c) - std::clamp(pos, 0, sliderMax(c))); }

@@ -109,3 +109,18 @@ TEST(ControlSpec, VerticalMappingIsInverted) {
         EXPECT_NEAR(valueFromTrackbarVertical(c, trackbarPosVertical(c, v)), v, 1e-4f);
     }
 }
+
+TEST(ControlSpec, CompPresetsStayInsideRanges) {
+    EXPECT_EQ(kCompPresets.size(), static_cast<size_t>(3));
+    EXPECT_EQ(std::string(kCompPresets[0].name), std::string("Mix Glue"));
+    EXPECT_EQ(std::string(kCompPresets[1].name), std::string("Punchy Slam"));
+    EXPECT_EQ(std::string(kCompPresets[2].name), std::string("Gentle Leveler"));
+    EXPECT_NEAR(kCompPresets[1].makeup, 3.5f, 1e-6f);
+    for (const auto& p : kCompPresets) {
+        EXPECT_NEAR(clampValue(Ctl::CompThreshold, p.threshold), p.threshold, 1e-6f);
+        EXPECT_NEAR(clampValue(Ctl::CompRatio, p.ratio), p.ratio, 1e-6f);
+        EXPECT_NEAR(clampValue(Ctl::CompAttack, p.attack), p.attack, 1e-6f);
+        EXPECT_NEAR(clampValue(Ctl::CompRelease, p.release), p.release, 1e-6f);
+        EXPECT_NEAR(clampValue(Ctl::CompMakeup, p.makeup), p.makeup, 1e-6f);
+    }
+}
