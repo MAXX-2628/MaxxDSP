@@ -1,0 +1,102 @@
+#include "../framework/TestFramework.hpp"
+#include "../../src/routing/ModuleChain.hpp"
+#include "../../tools/aux_router/ControlSpec.hpp"
+
+#include <cmath>
+
+using namespace maxxdsp::tools;
+
+TEST(ControlSpec, TableOrderMatchesEnum) {
+    for (int i = 0; i < static_cast<int>(Ctl::Count); ++i) {
+        const Spec& s = spec(static_cast<Ctl>(i));
+        EXPECT_TRUE(s.id == static_cast<Ctl>(i));
+        EXPECT_TRUE(s.min < s.max);
+        EXPECT_TRUE(s.step > 0.0f);
+        EXPECT_TRUE(s.def >= s.min && s.def <= s.max);
+    }
+}
+
+TEST(ControlSpec, ModuleRangesMatchModuleChain) {
+    using maxxdsp::routing::ModuleChain;
+    ModuleChain m(48000.0f);
+    struct Case { Ctl c; void (*set)(ModuleChain&, float); float (*get)(const ModuleChain&); };
+    const Case cases[] = {
+        {Ctl::DynBassFreq, [](ModuleChain& m, float v) { m.setDynamicBass(v, m.dynamicBassIntensity()); },
+                           [](const ModuleChain& m) { return m.dynamicBassFreq(); }},
+        {Ctl::DynBassIntensity, [](ModuleChain& m, float v) { m.setDynamicBass(m.dynamicBassFreq(), v); },
+                                [](const ModuleChain& m) { return m.dynamicBassIntensity(); }},
+        {Ctl::CompThreshold, [](ModuleChain& m, float v) { m.setCompressor(v, m.compRatio(), m.compAttack(), m.compRelease(), m.compMakeup()); },
+                             [](const ModuleChain& m) { return m.compThreshold(); }},
+        {Ctl::CompRatio, [](ModuleChain& m, float v) { m.setCompressor(m.compThreshold(), v, m.compAttack(), m.compRelease(), m.compMakeup()); },
+                         [](const ModuleChain& m) { return m.compRatio(); }},
+        {Ctl::CompAttack, [](ModuleChain& m, float v) { m.setCompressor(m.compThreshold(), m.compRatio(), v, m.compRelease(), m.compMakeup()); },
+                          [](const ModuleChain& m) { return m.compAttack(); }},
+        {Ctl::CompRelease, [](ModuleChain& m, float v) { m.setCompressor(m.compThreshold(), m.compRatio(), m.compAttack(), v, m.compMakeup()); },
+                           [](const ModuleChain& m) { return m.compRelease(); }},
+        {Ctl::CompMakeup, [](ModuleChain& m, float v) { m.setCompressor(m.compThreshold(), m.compRatio(), m.compAttack(), m.compRelease(), v); },
+                          [](const ModuleChain& m) { return m.compMakeup(); }},
+        {Ctl::ConvWetDry, [](ModuleChain& m, float v) { m.setConvolverWetDry(v); },
+                          [](const ModuleChain& m) { return m.convolverWetDry(); }},
+    };
+    for (const auto& k : cases) {
+        const Spec& s = spec(k.c);
+        k.set(m, s.min - 1000.0f);
+        EXPECT_NEAR(k.get(m), s.min, 1e-4f);
+        k.set(m, s.max + 1000.0f);
+        EXPECT_NEAR(k.get(m), s.max, 1e-4f);
+    }
+    for (size_t b = 0; b < 10; ++b) {
+        const Spec& s = spec(eqBand(b));
+        m.setEqBandGain(b, s.min - 1000.0f);
+        EXPECT_NEAR(m.eqBandGain(b), s.min, 1e-4f);
+        m.setEqBandGain(b, s.max + 1000.0f);
+        EXPECT_NEAR(m.eqBandGain(b), s.max, 1e-4f);
+    }
+    m.restoreDefaults();
+    EXPECT_NEAR(m.dynamicBassFreq(), spec(Ctl::DynBassFreq).def, 1e-4f);
+    EXPECT_NEAR(m.dynamicBassIntensity(), spec(Ctl::DynBassIntensity).def, 1e-4f);
+    EXPECT_NEAR(m.compThreshold(), spec(Ctl::CompThreshold).def, 1e-4f);
+    EXPECT_NEAR(m.compRatio(), spec(Ctl::CompRatio).def, 1e-4f);
+    EXPECT_NEAR(m.compAttack(), spec(Ctl::CompAttack).def, 1e-4f);
+    EXPECT_NEAR(m.compRelease(), spec(Ctl::CompRelease).def, 1e-4f);
+    EXPECT_NEAR(m.compMakeup(), spec(Ctl::CompMakeup).def, 1e-4f);
+    EXPECT_NEAR(m.convolverWetDry(), spec(Ctl::ConvWetDry).def, 1e-4f);
+    EXPECT_NEAR(m.eqBandGain(0), spec(Ctl::EqBand0).def, 1e-4f);
+}
+
+TEST(ControlSpec, ClampValueClampsAndRejectsNonFinite) {
+    EXPECT_NEAR(clampValue(Ctl::Crossover, 5.0f), 30.0f, 1e-6f);
+    EXPECT_NEAR(clampValue(Ctl::Crossover, 9999.0f), 400.0f, 1e-6f);
+    EXPECT_NEAR(clampValue(Ctl::Crossover, NAN), 100.0f, 1e-6f);
+    EXPECT_NEAR(clampValue(Ctl::Crossover, INFINITY), 100.0f, 1e-6f);
+}
+
+TEST(ControlSpec, SliderMappingRoundTrips) {
+    for (int i = 0; i < static_cast<int>(Ctl::Count); ++i) {
+        const Ctl c = static_cast<Ctl>(i);
+        const Spec& s = spec(c);
+        EXPECT_NEAR(valueFromPos(c, sliderPos(c, s.def)), s.def, s.step * 0.51f);
+        EXPECT_EQ(sliderPos(c, s.min), 0);
+        EXPECT_EQ(sliderPos(c, s.max), sliderMax(c));
+    }
+}
+
+TEST(ControlSpec, FormatsValuesWithUnits) {
+    EXPECT_EQ(formatValue(Ctl::Crossover, 100.0f), std::string("100 Hz"));
+    EXPECT_EQ(formatValue(Ctl::WooferGain, 6.0f), std::string("+6.0 dB"));
+    EXPECT_EQ(formatValue(Ctl::WooferGain, -3.5f), std::string("-3.5 dB"));
+    EXPECT_EQ(formatValue(Ctl::DynBassIntensity, 0.45f), std::string("45 %"));
+    EXPECT_EQ(formatValue(Ctl::CompRatio, 3.0f), std::string("3.0 : 1"));
+}
+
+TEST(ControlSpec, MeterFractionAndDpi) {
+    EXPECT_NEAR(meterFraction(-60.0f), 0.0f, 1e-6f);
+    EXPECT_NEAR(meterFraction(0.0f), 1.0f, 1e-6f);
+    EXPECT_NEAR(meterFraction(-30.0f), 0.5f, 1e-6f);
+    EXPECT_NEAR(meterFraction(-200.0f), 0.0f, 1e-6f);
+    EXPECT_NEAR(meterFraction(6.0f), 1.0f, 1e-6f);
+    EXPECT_NEAR(meterFraction(NAN), 0.0f, 1e-6f);
+    EXPECT_EQ(scaleDpi(100, 96), 100);
+    EXPECT_EQ(scaleDpi(100, 144), 150);
+    EXPECT_EQ(scaleDpi(101, 120), 126);
+}
