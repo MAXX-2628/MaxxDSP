@@ -51,3 +51,6 @@ installer/Output/
 
 # The built installer is kept in the repo
 !dist/*.exe
+
+# Driver submission cabs are rebuilt from the driver build
+dist/driver-submission/
