@@ -50,19 +50,21 @@ impl FractionalResampler {
         output: &mut [f32],
         out_frames: usize,
         drift_adj: f64,
-    ) {
+    ) -> usize {
         if in_frames == 0 || out_frames == 0 {
-            return;
+            return 0;
         }
 
-        if self.in_rate == self.out_rate && drift_adj.abs() < 1e-7 {
+        let passthrough = self.in_rate == self.out_rate && drift_adj.abs() < 1e-7;
+        if passthrough {
             let copy_frames = in_frames.min(out_frames);
             let copy_samples = copy_frames * self.channels;
             output[..copy_samples].copy_from_slice(&input[..copy_samples]);
             if out_frames > copy_frames {
                 output[copy_samples..out_frames * self.channels].fill(0.0);
             }
-            return;
+            // Skip interpolation but still fall through so history stays continuous for when drift trim kicks in.
+            self.phase = copy_frames as f64;
         }
 
         let step = self.ratio * (1.0 + drift_adj);
@@ -82,7 +84,8 @@ impl FractionalResampler {
             input[frame_idx as usize * ch_count + ch]
         };
 
-        for out_f in 0..out_frames {
+        let render_frames = if passthrough { 0 } else { out_frames };
+        for out_f in 0..render_frames {
             let in_base = self.phase.floor() as isize;
             let frac = (self.phase - in_base as f64) as f32;
 
@@ -103,12 +106,13 @@ impl FractionalResampler {
             self.phase += step;
         }
 
-        self.phase -= self.phase.floor();
+        let in_frames_consumed = self.phase.floor().max(0.0) as usize;
+        self.phase -= in_frames_consumed as f64;
 
-        // Save last 4 frames into a temporary buffer, then copy to history
+        // Save last 4 frames ending at in_frames_consumed - 1 into history
         let mut new_hist = [0.0f32; 16];
         for h in 0..4 {
-            let src_frame = in_frames as isize - 4 + h as isize;
+            let src_frame = in_frames_consumed as isize - 4 + h as isize;
             for ch in 0..ch_count.min(4) {
                 new_hist[h * ch_count + ch] = get_sample(&self.history, src_frame, ch);
             }
@@ -116,5 +120,7 @@ impl FractionalResampler {
         for (i, val) in new_hist[..4 * ch_count].iter().enumerate() {
             self.history[i] = *val;
         }
+
+        in_frames_consumed
     }
 }

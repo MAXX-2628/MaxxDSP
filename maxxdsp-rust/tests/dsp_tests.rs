@@ -88,3 +88,29 @@ fn test_fractional_resampler_48k_to_192k() {
     let max_peak = output.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
     assert!((max_peak - 1.0).abs() < 0.05);
 }
+
+#[test]
+fn test_fractional_resampler_block_continuity() {
+    use maxxdsp_rust::audio::FractionalResampler;
+    // 48k -> 44.1k fed block by block (consume what was reported) must match a single one-shot pass.
+    let total_in = 4000usize;
+    let sig: Vec<f32> = (0..total_in).map(|f| (2.0 * std::f32::consts::PI * 440.0 * f as f32 / 48000.0).sin()).collect();
+
+    let blocks = 40usize;
+    let block_out = 64usize;
+    let mut whole = FractionalResampler::new(48000, 44100, 1);
+    let mut expect = vec![0.0f32; blocks * block_out];
+    whole.process(&sig, total_in, &mut expect, blocks * block_out, 0.0);
+
+    let mut r = FractionalResampler::new(48000, 44100, 1);
+    let (mut got, mut pos) = (Vec::new(), 0usize);
+    for _ in 0..blocks {
+        let avail = &sig[pos..(pos + 80).min(total_in)];
+        let mut out = vec![0.0f32; block_out];
+        pos += r.process(avail, avail.len(), &mut out, block_out, 0.0);
+        got.extend(out);
+    }
+    for (i, (a, b)) in got.iter().zip(&expect).enumerate() {
+        assert!((a - b).abs() < 1e-4, "block seam mismatch at {}: {} vs {}", i, a, b);
+    }
+}
