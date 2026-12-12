@@ -81,13 +81,18 @@
       letter-spacing: 0.5px;
     }
 
-    /* Center Pill */
+    /* Center Status & Ingest Telemetry */
+    .header-center-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
     .center-status {
       background: var(--teal-primary);
       color: #0b111a;
       font-weight: 700;
-      font-size: 12px;
-      padding: 5px 20px;
+      font-size: 11px;
+      padding: 5px 16px;
       border-radius: 20px;
       letter-spacing: 0.5px;
       box-shadow: 0 0 16px var(--teal-glow);
@@ -100,6 +105,44 @@
       height: 6px;
       border-radius: 50%;
       background: #0b111a;
+    }
+
+    /* Header Ingest Live Level Meter */
+    .header-meter-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.7);
+      padding: 4px 12px;
+      border-radius: 16px;
+      border: 1px solid var(--border-subtle);
+    }
+    .header-meter-label {
+      font-size: 9px;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 1px;
+    }
+    .h-meter-track {
+      width: 75px;
+      height: 7px;
+      background: rgba(0, 0, 0, 0.5);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .h-meter-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #10b981 0%, #33dfc2 65%, #f59e0b 85%, #ef4444 100%);
+      transition: width 0.06s ease;
+    }
+    .header-meter-val {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--teal-primary);
+      min-width: 44px;
+      text-align: right;
     }
 
     /* Top Right Buttons */
@@ -144,6 +187,46 @@
       width: 100%;
       height: 150px;
       position: relative;
+    }
+    .canvas-hud {
+      position: absolute;
+      top: 8px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+    .hud-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--teal-primary);
+      background: rgba(15, 23, 42, 0.8);
+      padding: 3px 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(51, 223, 194, 0.3);
+      letter-spacing: 0.5px;
+    }
+    .hud-legend {
+      display: flex;
+      gap: 10px;
+      font-size: 9px;
+      color: var(--text-muted);
+      background: rgba(15, 23, 42, 0.8);
+      padding: 3px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .legend-line {
+      width: 12px;
+      height: 2px;
+      border-radius: 1px;
     }
     canvas {
       width: 100%;
@@ -506,6 +589,36 @@
       border-top: 1px solid rgba(255, 255, 255, 0.05);
       padding-top: 12px;
     }
+    /* --- Usability additions --- */
+    /* EQ / Dynamic Bass / Compressor / Convolver exist only in the Rust engine; the C++ router hides them. */
+    .no-modules .module-tab { display: none; }
+    .center-status.idle { background: #3a4458; color: #cbd5e1; box-shadow: none; }
+    .center-status.idle .center-status-dot { background: #94a3b8; }
+    .center-status.warn { background: var(--amber-accent); box-shadow: none; }
+    .center-status.offline { background: #ef4444; color: #fff; box-shadow: none; }
+    .center-status.offline .center-status-dot { background: #fff; }
+    .knob-widget { touch-action: none; user-select: none; -webkit-user-select: none; }
+    .knob-widget:focus-visible .knob-body,
+    .pill-btn:focus-visible, .seg-pill:focus-visible, .rack-tab:focus-visible, select:focus-visible, input[type=range]:focus-visible {
+      outline: 2px solid var(--teal-primary); outline-offset: 2px;
+    }
+    .rack-pills { overflow-x: auto; }
+    #toast {
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
+      background: #1f2937; color: #f1f5f9; border: 1px solid var(--border-subtle); border-radius: 10px;
+      padding: 9px 16px; font-size: 12px; opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 50;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    @media (max-width: 1100px) {
+      .console-grid { grid-template-columns: repeat(2, 1fr); }
+      header { flex-wrap: wrap; gap: 10px; }
+      .header-actions { flex-wrap: wrap; }
+    }
+    @media (max-width: 640px) {
+      body { padding: 10px 10px; }
+      .console-grid { grid-template-columns: 1fr; }
+      .header-center-wrap { flex-wrap: wrap; }
+    }
   </style>
 </head>
 <body>
@@ -517,23 +630,42 @@
       <div class="brand-title">MAXXDSP <span>STUDIO PRO</span></div>
     </div>
 
-    <div class="center-status">
-      <div class="center-status-dot"></div>
-      <span>ACTIVE INGEST &bull; REAL-TIME</span>
+    <!-- Center Live Telemetry: Ingest Meter & Engine Status -->
+    <div class="header-center-wrap">
+      <div class="center-status idle" id="engine-status">
+        <div class="center-status-dot"></div>
+        <span id="engine-status-text">CONNECTING…</span>
+      </div>
+
+      <div class="header-meter-wrap" title="Windows Audio Loopback Input Level">
+        <span class="header-meter-label">INPUT</span>
+        <div class="h-meter-track">
+          <div class="h-meter-fill" id="meter-in-fill"></div>
+        </div>
+        <span class="header-meter-val" id="meter-in-val">-60 dB</span>
+      </div>
     </div>
 
     <div class="header-actions">
       <button class="pill-btn" id="btn-test-tone" onclick="toggleTestTone()">Tone 50Hz</button>
       <button class="pill-btn active" id="btn-sat-hp" onclick="toggleSatHp()">AUX 1: Full Range</button>
       <button class="pill-btn" id="btn-phase" onclick="togglePhase()">Phase: 0&deg;</button>
-      <button class="pill-btn" onclick="resetDefaults()">Reset</button>
+      <button class="pill-btn" onclick="resetDefaults()">Reset Defaults</button>
     </div>
   </header>
 
-  <!-- Fluid Multi-Layer Spectrum Visualizer Card -->
+  <!-- Fluid Multi-Layer Spectrum Visualizer Card with HUD -->
   <div class="visualizer-card">
     <div class="canvas-container">
       <canvas id="landrCanvas"></canvas>
+      <div class="canvas-hud">
+        <div class="hud-tag" id="hud-curve-tag">Harman Bass &bull; 100 Hz LR4</div>
+        <div class="hud-legend">
+          <div class="legend-item"><span class="legend-line" style="background:#33dfc2;"></span><span>Sub / Bass Curve</span></div>
+          <div class="legend-item"><span class="legend-line" style="background:#94a3b8; border-top:1px dashed #fff;"></span><span>Satellites Highs</span></div>
+          <div class="legend-item"><span class="legend-line" style="background:#ffffff; width:2px; height:8px;"></span><span>Crossover Cut</span></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -541,10 +673,10 @@
   <div class="rack-nav-wrap">
     <div class="rack-pills">
       <button class="rack-tab active" onclick="switchRackTab('tab-crossover')">Crossover &amp; 2.1 Routing</button>
-      <button class="rack-tab" onclick="switchRackTab('tab-eq')">10-Band Precision EQ</button>
-      <button class="rack-tab" onclick="switchRackTab('tab-dynamic-bass')">Dynamic Bass (MaxxBass)</button>
-      <button class="rack-tab" onclick="switchRackTab('tab-compressor')">Studio Dynamics Compressor</button>
-      <button class="rack-tab" onclick="switchRackTab('tab-convolver')">Acoustic Room Convolver</button>
+      <button class="rack-tab module-tab" onclick="switchRackTab('tab-eq')">10-Band Precision EQ</button>
+      <button class="rack-tab module-tab" onclick="switchRackTab('tab-dynamic-bass')">Dynamic Bass (MaxxBass)</button>
+      <button class="rack-tab module-tab" onclick="switchRackTab('tab-compressor')">Studio Dynamics Compressor</button>
+      <button class="rack-tab module-tab" onclick="switchRackTab('tab-convolver')">Acoustic Room Convolver</button>
     </div>
   </div>
 
@@ -569,29 +701,30 @@
 
       <!-- 1. HARDWARE ROUTING -->
       <div class="section-card">
-        <div class="section-header"><span>Routing</span></div>
+        <div class="section-header"><span>Routing &amp; Endpoints</span></div>
 
         <div class="device-block">
           <div class="device-title">
-            <span>AUX 1: Speakers (Realtek)</span>
+            <span id="title-aux1">AUX 1: Primary Output</span>
             <span style="color:var(--teal-primary); font-size:10px; font-weight:700;" id="badge-aux1-range">FULL RANGE (BASS + TREBLE)</span>
           </div>
           <select id="sel-aux1" onchange="applyEndpoints()"></select>
-          <div id="badge-aux1" style="font-size:9.5px; color:var(--teal-primary); margin-top:3px; font-weight:600;">192 kHz &bull; Anti-Stutter Resampler Active</div>
+          <div id="badge-aux1" style="font-size:9.5px; color:var(--teal-primary); margin-top:3px; font-weight:600;">Direct Bit-Perfect Match</div>
         </div>
 
         <div class="device-block">
           <div class="device-title">
-            <span>AUX 2: Subwoofer</span>
-            <span style="color:var(--amber-accent); font-size:10px;">BASS &lt; Fc</span>
+            <span id="title-aux2">AUX 2: Subwoofer / Sub</span>
+            <span style="color:var(--amber-accent); font-size:10px;" id="badge-aux2-range">BASS &lt; Fc</span>
           </div>
           <select id="sel-aux2" onchange="applyEndpoints()"></select>
-          <div id="badge-aux2" style="font-size:9.5px; color:var(--amber-accent); margin-top:3px; font-weight:600;">48 kHz &bull; Subwoofer Direct</div>
+          <div id="badge-aux2" style="font-size:9.5px; color:var(--amber-accent); margin-top:3px; font-weight:600;">Direct Bit-Perfect Match</div>
         </div>
 
         <div style="display:flex; justify-content:center; gap:6px; margin-top:8px;" id="routing-pills">
-          <button class="pill-btn mode-pill active" onclick="setRoutingMode(0)" style="font-size:10px; padding:3px 10px;">Stereo + Sub</button>
-          <button class="pill-btn mode-pill" onclick="setRoutingMode(1)" style="font-size:10px; padding:3px 10px;">Mono Bass</button>
+          <button class="pill-btn mode-pill active" onclick="setRoutingMode(0)" style="font-size:10px; padding:3px 8px;">Dual Split</button>
+          <button class="pill-btn mode-pill" onclick="setRoutingMode(1)" style="font-size:10px; padding:3px 8px;">Split Stereo</button>
+          <button class="pill-btn mode-pill" onclick="setRoutingMode(2)" style="font-size:10px; padding:3px 8px;">2.1 Blend</button>
         </div>
       </div>
 
@@ -669,9 +802,9 @@
         </div>
 
         <div style="display: flex; justify-content: space-around; align-items: flex-end; gap: 8px;">
-          <!-- AUX 1 Controller (Speakers / Realtek) -->
+          <!-- AUX 1 Controller -->
           <div style="display:flex; flex-direction:column; align-items:center; flex:1;">
-            <div style="font-size:10px; font-weight:700; color:var(--teal-primary); margin-bottom:4px; text-transform:uppercase;">AUX 1: Speakers</div>
+            <div style="font-size:10px; font-weight:700; color:var(--teal-primary); margin-bottom:4px; text-transform:uppercase; text-align:center;" id="ctrl-title-aux1">AUX 1: Primary</div>
             <div style="display:flex; align-items:center; gap:8px;">
               <div class="knob-widget" id="knob-aux1">
                 <div class="knob-body" style="width:48px; height:48px;">
@@ -706,9 +839,9 @@
 
           <div style="width:1px; height:120px; background:var(--border-subtle);"></div>
 
-          <!-- AUX 2 Controller (Subwoofer) -->
+          <!-- AUX 2 Controller -->
           <div style="display:flex; flex-direction:column; align-items:center; flex:1;">
-            <div style="font-size:10px; font-weight:700; color:var(--amber-accent); margin-bottom:4px; text-transform:uppercase;">AUX 2: Sub</div>
+            <div style="font-size:10px; font-weight:700; color:var(--amber-accent); margin-bottom:4px; text-transform:uppercase; text-align:center;" id="ctrl-title-aux2">AUX 2: Sub</div>
             <div style="display:flex; align-items:center; gap:8px;">
               <div class="knob-widget" id="knob-aux2">
                 <div class="knob-body" style="width:48px; height:48px;">
@@ -953,9 +1086,10 @@
 
   <!-- Footer -->
   <footer>
-    <span>MaxxDSP Pro &bull; Zero-Latency 64-bit Audio DSP &bull; LANDR Mastering Rack Architecture</span>
-    <span id="txt-latency">Latency: &lt; 1.2 ms &bull; 48.0 kHz 32-bit Float &bull; Sub-millisecond SIMD</span>
+    <span>MaxxDSP Pro &bull; Studio Control Center</span>
+    <span id="txt-latency">Connecting&hellip;</span>
   </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <script>
     // State
@@ -987,6 +1121,7 @@
       meterIn: -60,
       meterAux1: -60,
       meterAux2: -60,
+      bassBoostDb: 0,
 
       // Modern Extended Modules
       eqEnabled: true,
@@ -1123,7 +1258,7 @@
       updateKnobVisuals();
     }
 
-    // Load devices
+    // Load devices & dynamic labels
     async function loadDevices() {
       try {
         const res = await fetch('/api/devices');
@@ -1148,19 +1283,47 @@
           if (d.idx === data.aux2Idx) opt2.selected = true;
           sel2.appendChild(opt2);
         });
+
+        updateDeviceLabels(data.aux1Idx, data.aux2Idx);
       } catch (e) {
         console.error("Device fetch failed:", e);
       }
     }
 
+    function updateDeviceLabels(idx1, idx2) {
+      const dev1 = currentDevices.find(d => d.idx === parseInt(idx1));
+      const dev2 = currentDevices.find(d => d.idx === parseInt(idx2));
+      const name1 = dev1 ? dev1.name : "Primary Output";
+      const name2 = dev2 ? dev2.name : "Subwoofer / Sub";
+
+      const t1 = document.getElementById('title-aux1');
+      if (t1) t1.textContent = `AUX 1: ${name1}`;
+      const ct1 = document.getElementById('ctrl-title-aux1');
+      if (ct1) ct1.textContent = `AUX 1: ${name1.length > 18 ? name1.substring(0, 16) + '...' : name1}`;
+
+      const t2 = document.getElementById('title-aux2');
+      if (t2) t2.textContent = `AUX 2: ${name2}`;
+      const ct2 = document.getElementById('ctrl-title-aux2');
+      if (ct2) ct2.textContent = `AUX 2: ${name2.length > 18 ? name2.substring(0, 16) + '...' : name2}`;
+    }
+
     async function applyEndpoints() {
       const a1 = document.getElementById('sel-aux1').value;
       const a2 = document.getElementById('sel-aux2').value;
+      if (a1 === a2) {
+        toast('AUX 1 and AUX 2 need two different output devices');
+        loadDevices(); // put the dropdowns back to what the engine is actually using
+        return;
+      }
+      updateDeviceLabels(a1, a2);
       try {
-        await fetch(`/api/switch_devices?aux1=${a1}&aux2=${a2}`, { method: 'POST' });
-        loadDevices();
+        const res = await fetch(`/api/switch_devices?aux1=${a1}&aux2=${a2}`, { method: 'POST' });
+        if (!res.ok) throw new Error(res.status);
+        toast('Switching output devices…');
+        setTimeout(loadDevices, 1500); // the engine restarts the endpoints asynchronously
       } catch (e) {
-        console.error("Device switch failed:", e);
+        toast('Device switch failed');
+        loadDevices();
       }
     }
 
@@ -1171,49 +1334,62 @@
     }
 
     // Draggable Knob Factory
+    const knobRegistry = [];
     function makeDraggableKnob(elementId, getVal, setVal, min, max, step, onUpdate) {
       const el = document.getElementById(elementId);
       if (!el) return;
 
+      const defaultVal = getVal();
+      const label = (el.querySelector('.knob-label') || {}).textContent || elementId;
+      const commit = v => {
+        const nv = Math.max(min, Math.min(max, Math.round(v / step) * step));
+        setVal(nv);
+        onUpdate(nv);
+      };
+
+      // Keyboard + screen-reader access
+      el.tabIndex = 0;
+      el.setAttribute('role', 'slider');
+      el.setAttribute('aria-label', label);
+      el.setAttribute('aria-valuemin', min);
+      el.setAttribute('aria-valuemax', max);
+      knobRegistry.push({ el, getVal });
+
+      // Pointer events cover mouse, touch and pen; capture keeps the drag alive outside the knob.
       let startY = 0;
       let startVal = 0;
       let isDragging = false;
 
-      el.addEventListener('mousedown', e => {
+      el.addEventListener('pointerdown', e => {
         isDragging = true;
         startY = e.clientY;
         startVal = getVal();
+        el.setPointerCapture(e.pointerId);
         document.body.style.cursor = 'ns-resize';
       });
-
-      window.addEventListener('mousemove', e => {
+      el.addEventListener('pointermove', e => {
         if (!isDragging) return;
-        const dy = startY - e.clientY;
-        const range = max - min;
-        const delta = (dy / 150) * range;
-        let newVal = startVal + delta;
-        newVal = Math.round(newVal / step) * step;
-        newVal = Math.max(min, Math.min(max, newVal));
-        setVal(newVal);
-        onUpdate(newVal);
+        const fine = e.shiftKey ? 0.2 : 1; // hold Shift for fine adjustment
+        commit(startVal + ((startY - e.clientY) / 150) * (max - min) * fine);
       });
+      const endDrag = () => { isDragging = false; document.body.style.cursor = 'default'; };
+      el.addEventListener('pointerup', endDrag);
+      el.addEventListener('pointercancel', endDrag);
 
-      window.addEventListener('mouseup', () => {
-        if (isDragging) {
-          isDragging = false;
-          document.body.style.cursor = 'default';
-        }
-      });
+      // Double-click resets to the value the knob started with
+      el.addEventListener('dblclick', () => commit(defaultVal));
 
-      // Mouse Wheel Support
       el.addEventListener('wheel', e => {
         e.preventDefault();
-        const cur = getVal();
-        const dir = e.deltaY < 0 ? 1 : -1;
-        let newVal = cur + dir * step;
-        newVal = Math.max(min, Math.min(max, newVal));
-        setVal(newVal);
-        onUpdate(newVal);
+        commit(getVal() + (e.deltaY < 0 ? 1 : -1) * step);
+      }, { passive: false });
+
+      el.addEventListener('keydown', e => {
+        const big = e.shiftKey ? 10 : 1;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commit(getVal() + step * big); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commit(getVal() - step * big); }
+        else if (e.key === 'Home') { e.preventDefault(); commit(min); }
+        else if (e.key === 'End') { e.preventDefault(); commit(max); }
       });
     }
 
@@ -1354,6 +1530,11 @@
       const profNames = ["Studio Flat", "Harman Cinema Bass", "Punch Slam (60Hz)", "Deep Sub (42Hz)", "Custom Parametric"];
       document.getElementById('txt-curve-summary').textContent = `${profNames[state.wooferCurveProfile]} • Knee Q=${state.wooferKneeQ.toFixed(2)}`;
 
+      knobRegistry.forEach(k => {
+        k.el.setAttribute('aria-valuenow', k.getVal());
+        const txt = k.el.querySelector('.knob-value');
+        if (txt) k.el.setAttribute('aria-valuetext', txt.textContent);
+      });
       drawLandrVisualizer();
     }
 
@@ -1430,6 +1611,7 @@
 
     function onPunchSlider(val) {
       const v = parseFloat(val);
+      state.bassBoostDb = v;
       postControl({ bassBoostDb: v });
       const el = document.getElementById('val-punch-slider');
       if (el) el.textContent = `+${Math.round(v)} dB`;
@@ -1443,13 +1625,44 @@
       postControl({ masterGainDb: v });
     }
 
-    async function postControl(params) {
-      const query = new URLSearchParams(params).toString();
+    // Continuous values (knob/slider drags) are coalesced to the latest value every 40 ms so a fast drag
+    // doesn't flood the engine; one-shot actions (toggle/solo/reset...) go out immediately.
+    let lastEdit = 0;       // when the user last touched a control; polling must not overwrite fresh edits
+    let pendingParams = {};
+    let flushTimer = null;
+    const ONE_SHOT = /^(toggle|solo|unmute|reset|eqPreset)/;
+    async function sendControl(params) {
       try {
-        await fetch(`/api/control?${query}`, { method: 'POST' });
+        const res = await fetch(`/api/control?${new URLSearchParams(params)}`, { method: 'POST' });
+        if (!res.ok) toast('Engine rejected that setting');
       } catch (e) {
-        console.error("Control post failed:", e);
+        toast('Cannot reach the audio engine');
       }
+    }
+    function postControl(params) {
+      lastEdit = Date.now();
+      const now = {};
+      for (const [k, v] of Object.entries(params)) {
+        if (ONE_SHOT.test(k)) now[k] = v; else pendingParams[k] = v;
+      }
+      if (Object.keys(now).length) sendControl(now);
+      if (!flushTimer && Object.keys(pendingParams).length) {
+        flushTimer = setTimeout(() => {
+          const p = pendingParams;
+          pendingParams = {};
+          flushTimer = null;
+          sendControl(p);
+        }, 40);
+      }
+    }
+
+    let toastTimer = null;
+    function toast(msg, ms = 3000) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), ms);
     }
 
     // RENDER LANDR FLUID LAYERED SPECTRUM VISUALIZER
@@ -1458,8 +1671,10 @@
       const canvas = document.getElementById('landrCanvas');
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
-      const w = canvas.width = canvas.parentElement.clientWidth;
-      const h = canvas.height = canvas.parentElement.clientHeight;
+      const w = canvas.parentElement.clientWidth;
+      const h = canvas.parentElement.clientHeight;
+      if (canvas.width !== w) canvas.width = w;   // resizing every frame reallocates the bitmap
+      if (canvas.height !== h) canvas.height = h;
 
       ctx.clearRect(0, 0, w, h);
 
@@ -1596,134 +1811,140 @@
       ctx.fillText(`${Math.round(fc)} Hz`, xCut + 6, 20);
     }
 
-    // Telemetry Polling (50ms)
+    // Telemetry Polling
+    const dbToPct = db => Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)));
+    const fmtDb = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`;
+    let pollBusy = false;
+    let pollFailures = 0;
+    let lastSyncSig = '';
+    let lastDropped = null;
+    let lastDropTime = 0;
+
+    function setEngineStatus(kind, text) {
+      const box = document.getElementById('engine-status');
+      box.className = `center-status ${kind}`;
+      document.getElementById('engine-status-text').textContent = text;
+    }
+
+    // Copy engine-side values into the UI (after reload, or when changed elsewhere) - but never
+    // while the user is mid-edit, otherwise a fast drag snaps back to a stale value.
+    function syncFromEngine(s) {
+      for (const k of Object.keys(state)) {
+        if (s[k] !== undefined && !k.startsWith('meter')) state[k] = s[k];
+      }
+      if (s.aux2GainDb === undefined && s.wooferGainDb !== undefined) state.aux2GainDb = s.wooferGainDb; // Rust engine name
+      const sig = JSON.stringify(state, (k, v) => (k.startsWith('meter') ? undefined : v));
+      if (sig === lastSyncSig) return;
+      lastSyncSig = sig;
+
+      const setSlider = (id, valId, v, text) => {
+        const sl = document.getElementById(id);
+        if (sl && document.activeElement !== sl) sl.value = v;
+        const t = document.getElementById(valId);
+        if (t) t.textContent = text;
+      };
+      setSlider('slider-aux1-bass', 'val-aux1-bass', state.aux1BassDb, fmtDb(state.aux1BassDb));
+      setSlider('slider-aux1-treble', 'val-aux1-treble', state.aux1TrebleDb, fmtDb(state.aux1TrebleDb));
+      setSlider('slider-master', 'val-master-gain', state.masterGainDb, fmtDb(state.masterGainDb));
+      setSlider('slider-punch', 'val-punch-slider', state.bassBoostDb, `+${Math.round(state.bassBoostDb)} dB`);
+
+      if (Array.isArray(state.eqBands)) {
+        state.eqBands.forEach((g, i) => {
+          const s2 = document.getElementById(`eq-slider-${i}`);
+          if (s2 && document.activeElement !== s2) s2.value = g;
+          const t = document.getElementById(`eq-tag-${i}`);
+          if (t) t.textContent = fmtDb(g);
+        });
+      }
+      document.querySelectorAll('#routing-pills .mode-pill').forEach((p, i) => p.classList.toggle('active', i === state.routingMode));
+      document.querySelectorAll('#ir-profile-buttons .pill-btn').forEach((b, i) => b.classList.toggle('active', i === state.convolverProfile));
+      updateProfilePills();
+      updateKnobVisuals();
+    }
+
     async function pollStatus() {
+      if (pollBusy) return; // never stack requests if the engine is slow
+      pollBusy = true;
       try {
         const res = await fetch('/api/status');
         const s = await res.json();
+        pollFailures = 0;
 
-        // AUX 1 (Speakers / Realtek) Meter
-        const db1 = s.meterAux1;
-        const norm1 = Math.max(0, Math.min(100, Math.round(((db1 + 60) / 60) * 100)));
-        const m1 = document.getElementById('meter-aux1-fill');
-        if (m1) m1.style.height = `${norm1}%`;
+        // The EQ / dynamics / convolver tabs only work on engines that report them.
+        const hasModules = s.eqEnabled !== undefined;
+        document.body.classList.toggle('no-modules', !hasModules);
+        if (!hasModules && document.querySelector('.tab-pane.active:not(#tab-crossover)')) switchRackTab('tab-crossover');
 
-        // AUX 2 (Subwoofer) Meter
-        const db2 = s.meterAux2;
-        const norm2 = Math.max(0, Math.min(100, Math.round(((db2 + 60) / 60) * 100)));
-        const m2 = document.getElementById('meter-aux2-fill');
-        if (m2) m2.style.height = `${norm2}%`;
+        if (Date.now() - lastEdit > 700) syncFromEngine(s);
 
-        // Update Mute buttons
-        const bMute1 = document.getElementById('btn-mute-aux1');
-        if (bMute1) {
-          bMute1.textContent = s.aux1Muted ? 'MUTED' : 'Mute';
-          bMute1.classList.toggle('active', s.aux1Muted);
-        }
-        const bMute2 = document.getElementById('btn-mute-aux2');
-        if (bMute2) {
-          bMute2.textContent = s.aux2Muted ? 'MUTED' : 'Mute';
-          bMute2.classList.toggle('active', s.aux2Muted);
-        }
+        // Engine health pill: reflects reality instead of a fixed "ACTIVE" label
+        const dbIn = s.meterIn !== undefined ? s.meterIn : -60;
+        const dropped = (s.aux1Starves || 0) + (s.aux2Starves || 0) + (s.ringOverruns || 0);
+        if (lastDropped !== null && dropped > lastDropped) lastDropTime = Date.now();
+        lastDropped = dropped;
+        if (Date.now() - lastDropTime < 4000) setEngineStatus('warn', 'DROPOUT DETECTED');
+        else if (dbIn > -59) setEngineStatus('', 'LIVE');
+        else setEngineStatus('idle', 'NO SIGNAL');
 
-        // Endpoint sample rate badges
-        const bg1 = document.getElementById('badge-aux1');
-        if (bg1 && s.aux1SampleRate) {
-          const rateKhz = (s.aux1SampleRate / 1000).toFixed(1);
-          const isOversampled = s.aux1SampleRate > 48000;
-          bg1.textContent = `${rateKhz} kHz • ${isOversampled ? 'Anti-Stutter Resampler Active (0 Underruns)' : 'Direct Match'}`;
-        }
-        const bg2 = document.getElementById('badge-aux2');
-        if (bg2 && s.aux2SampleRate) {
-          const rateKhz = (s.aux2SampleRate / 1000).toFixed(1);
-          bg2.textContent = `${rateKhz} kHz • Subwoofer Direct`;
-        }
+        document.getElementById('meter-in-fill').style.width = `${dbToPct(dbIn)}%`;
+        document.getElementById('meter-in-val').textContent = dbIn > -59.5 ? `${dbIn.toFixed(1)} dB` : '-∞ dB';
 
-        // Sync volume values if changed remotely
-        if (Math.abs(s.aux1GainDb - state.aux1GainDb) > 0.4 || Math.abs(s.aux2GainDb - state.aux2GainDb) > 0.4) {
-          state.aux1GainDb = s.aux1GainDb;
-          state.aux2GainDb = s.aux2GainDb;
-          updateKnobVisuals();
-        }
+        const hudTag = document.getElementById('hud-curve-tag');
+        const profNames = ["Studio Flat", "Harman Bass", "Punch Slam (60Hz)", "Deep Sub (42Hz)", "Custom Curve"];
+        hudTag.textContent = `${profNames[state.wooferCurveProfile] || 'Custom'} • ${Math.round(state.crossoverFreq)} Hz • ${state.wooferSlopeOrder * 6} dB/oct`;
 
-        // Sync AUX 1 Bass and Treble
-        if (s.aux1BassDb !== undefined && Math.abs(s.aux1BassDb - state.aux1BassDb) > 0.4) {
-          state.aux1BassDb = s.aux1BassDb;
-          const sl = document.getElementById('slider-aux1-bass');
-          if (sl) sl.value = s.aux1BassDb;
-          const txt = document.getElementById('val-aux1-bass');
-          if (txt) txt.textContent = `${s.aux1BassDb >= 0 ? '+' : ''}${s.aux1BassDb.toFixed(1)} dB`;
-        }
-        if (s.aux1TrebleDb !== undefined && Math.abs(s.aux1TrebleDb - state.aux1TrebleDb) > 0.4) {
-          state.aux1TrebleDb = s.aux1TrebleDb;
-          const sl = document.getElementById('slider-aux1-treble');
-          if (sl) sl.value = s.aux1TrebleDb;
-          const txt = document.getElementById('val-aux1-treble');
-          if (txt) txt.textContent = `${s.aux1TrebleDb >= 0 ? '+' : ''}${s.aux1TrebleDb.toFixed(1)} dB`;
-        }
-        if (s.bassBoostDb !== undefined) {
-          const sl = document.getElementById('slider-punch');
-          if (sl && Math.abs(parseFloat(sl.value) - s.bassBoostDb) > 0.4) {
-            sl.value = s.bassBoostDb;
-            const txt = document.getElementById('val-punch-slider');
-            if (txt) txt.textContent = `+${Math.round(s.bassBoostDb)} dB`;
-          }
-        }
+        document.getElementById('meter-aux1-fill').style.height = `${dbToPct(s.meterAux1)}%`;
+        document.getElementById('meter-aux2-fill').style.height = `${dbToPct(s.meterAux2)}%`;
 
-        // Compressor Gain Reduction Meter
-        const gr = Math.abs(s.meterCompGr || 0);
-        const grNorm = Math.min(100, (gr / 20.0) * 100);
+        [['aux1', s.aux1Muted], ['aux2', s.aux2Muted]].forEach(([id, muted]) => {
+          const b = document.getElementById(`btn-mute-${id}`);
+          b.textContent = muted ? 'MUTED' : 'Mute';
+          b.classList.toggle('active', !!muted);
+          b.setAttribute('aria-pressed', !!muted);
+        });
+
+        // Endpoint rate badges (compared against the master pipeline rate, not a hard-coded 48 kHz)
+        const master = s.masterRate || 48000;
+        [['aux1', s.aux1SampleRate, 'var(--teal-primary)'], ['aux2', s.aux2SampleRate, 'var(--amber-accent)']].forEach(([id, rate, color]) => {
+          const el = document.getElementById(`badge-${id}`);
+          if (!el || !rate) return;
+          const direct = rate === master;
+          el.textContent = `${(rate / 1000).toFixed(1)} kHz • ${direct ? 'Direct match (no resampling)' : `Resampled from ${(master / 1000).toFixed(1)} kHz`}`;
+          el.style.color = direct ? color : 'var(--blue-accent)';
+        });
+
+        const grNorm = Math.min(100, (Math.abs(s.meterCompGr || 0) / 20.0) * 100);
         const grFill = document.getElementById('meter-comp-gr-fill');
         if (grFill) grFill.style.width = `${grNorm}%`;
         const grTxt = document.getElementById('txt-gr-val');
-        if (grTxt) grTxt.textContent = `${(-gr).toFixed(1)} dB`;
+        if (grTxt) grTxt.textContent = `${(-Math.abs(s.meterCompGr || 0)).toFixed(1)} dB`;
 
-        // Sync buttons state
-        const btnEq = document.getElementById('btn-eq-toggle');
-        if (btnEq) {
-          btnEq.textContent = s.eqEnabled ? 'EQ: Active' : 'EQ: Bypass';
-          btnEq.classList.toggle('active', s.eqEnabled);
+        const toggle = (id, on, onText, offText) => {
+          const b = document.getElementById(id);
+          if (!b) return;
+          if (onText) b.textContent = on ? onText : offText;
+          b.classList.toggle('active', !!on);
+          b.setAttribute('aria-pressed', !!on);
+        };
+        toggle('btn-eq-toggle', s.eqEnabled, 'EQ: Active', 'EQ: Bypass');
+        toggle('btn-dyn-bass-toggle', s.dynamicBassEnabled, 'Active', 'Bypass');
+        toggle('btn-comp-toggle', s.compEnabled, 'Active', 'Bypass');
+        toggle('btn-conv-toggle', s.convolverEnabled, 'Active', 'Bypass');
+        toggle('btn-sat-hp', s.satHpBypass, 'AUX 1: Full Range', 'AUX 1: Highs Only');
+        toggle('btn-phase', s.phaseInvert, 'Phase: 180°', 'Phase: 0°');
+        toggle('btn-test-tone', s.useTestTone);
+        document.getElementById('badge-aux1-range').textContent = s.satHpBypass ? 'FULL RANGE (BASS + TREBLE)' : 'HIGHS > Fc';
+
+        const rates = `${(master / 1000).toFixed(1)} kHz master • AUX 1 ${((s.aux1SampleRate || 0) / 1000).toFixed(1)} kHz • AUX 2 ${((s.aux2SampleRate || 0) / 1000).toFixed(1)} kHz`;
+        document.getElementById('txt-latency').textContent = s.ringOverruns !== undefined ? `${rates} • Dropouts: ${dropped}` : rates;
+      } catch (e) {
+        if (++pollFailures >= 3) {
+          setEngineStatus('offline', 'ENGINE OFFLINE');
+          document.getElementById('txt-latency').textContent = 'Lost connection to the audio engine — is MaxxDSP still running?';
         }
-
-        const btnDynBass = document.getElementById('btn-dyn-bass-toggle');
-        if (btnDynBass) {
-          btnDynBass.textContent = s.dynamicBassEnabled ? 'Active' : 'Bypass';
-          btnDynBass.classList.toggle('active', s.dynamicBassEnabled);
-        }
-
-        const btnComp = document.getElementById('btn-comp-toggle');
-        if (btnComp) {
-          btnComp.textContent = s.compEnabled ? 'Active' : 'Bypass';
-          btnComp.classList.toggle('active', s.compEnabled);
-        }
-
-        const btnConv = document.getElementById('btn-conv-toggle');
-        if (btnConv) {
-          btnConv.textContent = s.convolverEnabled ? 'Active' : 'Bypass';
-          btnConv.classList.toggle('active', s.convolverEnabled);
-        }
-
-        // Sat HP Button
-        const btnHp = document.getElementById('btn-sat-hp');
-        if (btnHp) {
-          btnHp.textContent = s.satHpBypass ? 'AUX 1: Full Range' : 'AUX 1: Highs Only';
-          btnHp.classList.toggle('active', s.satHpBypass);
-        }
-        const badgeRange = document.getElementById('badge-aux1-range');
-        if (badgeRange) {
-          badgeRange.textContent = s.satHpBypass ? 'FULL RANGE (BASS + TREBLE)' : 'HIGHS > Fc';
-        }
-
-        // Phase Button
-        const btnPhase = document.getElementById('btn-phase');
-        btnPhase.textContent = s.phaseInvert ? 'Phase: 180°' : 'Phase: 0°';
-        btnPhase.classList.toggle('active', s.phaseInvert);
-
-        // Test Tone Button
-        const btnTone = document.getElementById('btn-test-tone');
-        btnTone.classList.toggle('active', s.useTestTone);
-
-      } catch (e) {}
+      } finally {
+        pollBusy = false;
+      }
     }
 
     // Setup on Load
@@ -1733,8 +1954,9 @@
       setupKnobs();
       updateProfilePills();
       updateKnobVisuals();
-      setInterval(pollStatus, 50);
-      setInterval(drawLandrVisualizer, 33);
+      pollStatus();
+      setInterval(pollStatus, 80);
+      setInterval(() => { if (!document.hidden) drawLandrVisualizer(); }, 33);
       window.addEventListener('resize', () => drawLandrVisualizer());
     });
   </script>

@@ -58,7 +58,7 @@ public:
         return writeable;
     }
 
-    // Single-consumer read
+    // Single-consumer read (copies and advances read pointer)
     size_t read(T* outData, size_t count) noexcept {
         const size_t readable = std::min(count, availableToRead());
         if (readable == 0) return 0;
@@ -75,6 +75,34 @@ public:
 
         m_readIndex.store(r + readable, std::memory_order_release);
         return readable;
+    }
+
+    // Single-consumer peek (copies data WITHOUT advancing read pointer)
+    size_t peek(T* outData, size_t count) const noexcept {
+        const size_t readable = std::min(count, availableToRead());
+        if (readable == 0) return 0;
+
+        const size_t r = m_readIndex.load(std::memory_order_relaxed);
+        const size_t idx = r & m_mask;
+        const size_t firstPart = std::min(readable, m_capacity - idx);
+        const size_t secondPart = readable - firstPart;
+
+        std::copy_n(m_buffer.data() + idx, firstPart, outData);
+        if (secondPart > 0) {
+            std::copy_n(m_buffer.data(), secondPart, outData + firstPart);
+        }
+
+        return readable;
+    }
+
+    // Single-consumer discard (advances read pointer without copying)
+    size_t discard(size_t count) noexcept {
+        const size_t discardable = std::min(count, availableToRead());
+        if (discardable == 0) return 0;
+
+        const size_t r = m_readIndex.load(std::memory_order_relaxed);
+        m_readIndex.store(r + discardable, std::memory_order_release);
+        return discardable;
     }
 
     void reset() noexcept {

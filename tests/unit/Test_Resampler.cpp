@@ -43,3 +43,27 @@ TEST(Resampler, ResampleIdentitySameRate) {
         EXPECT_NEAR(outData[i], inData[i], 0.0001f);
     }
 }
+
+TEST(Resampler, BlockwiseMatchesOneShotAcrossSeams) {
+    // 48k -> 44.1k fed block by block (consume what was reported) must match a single one-shot pass.
+    constexpr size_t totalIn = 4000, blocks = 40, blockOut = 64;
+    std::vector<float> sig(totalIn);
+    for (size_t f = 0; f < totalIn; ++f) sig[f] = std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(f) / 48000.0f);
+
+    FractionalResampler whole;
+    whole.configure(48000, 44100, 1);
+    std::vector<float> expect(blocks * blockOut);
+    whole.process(sig.data(), totalIn, expect.data(), blocks * blockOut);
+
+    FractionalResampler r;
+    r.configure(48000, 44100, 1);
+    size_t pos = 0;
+    for (size_t b = 0; b < blocks; ++b) {
+        const size_t avail = std::min<size_t>(80, totalIn - pos);
+        std::vector<float> out(blockOut);
+        pos += r.process(sig.data() + pos, avail, out.data(), blockOut);
+        for (size_t i = 0; i < blockOut; ++i) {
+            EXPECT_NEAR(out[i], expect[b * blockOut + i], 1e-4f);
+        }
+    }
+}

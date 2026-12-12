@@ -188,7 +188,12 @@ private:
 
         HttpResponse res;
         if (m_handler) {
-            res = m_handler(req);
+            try {
+                res = m_handler(req);
+            } catch (const std::exception&) { // e.g. std::stof on a malformed parameter must not kill the process
+                res.statusCode = 400;
+                res.body = "{\"error\": \"Bad Request\"}";
+            }
         } else {
             res.statusCode = 404;
             res.body = "{\"error\": \"Not Found\"}";
