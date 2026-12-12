@@ -234,6 +234,7 @@ int main(int argc, char* argv[]) {
     std::wcout << L"  AUX 2 (Secondary/Sub Output): [" << chosenAux2 << L"] "
                << allDevices[physicalIndices[chosenAux2 - 1]].friendlyName << L"\n\n";
 
+    if (!noGui) autostart = true; // the window has its own device pickers; it must open without a console prompt
     if (!autostart) {
         std::cout << "Press [Enter] to start, or [C] to customize device selection: ";
         int keyChoice = _getch();
@@ -856,9 +857,17 @@ int main(int argc, char* argv[]) {
     // GUI mode (default): the window's message loop replaces the console loop; the shutdown tail below is shared.
     int guiExit = 0;
     if (!noGui) {
-        if (!showConsole) ShowWindow(GetConsoleWindow(), SW_HIDE);
+        // Hide the console only when this process owns it (started from Explorer); when launched from a shell,
+        // that console is the user's shell window.
+        DWORD sharedWith[2];
+        if (!showConsole && GetConsoleProcessList(sharedWith, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE);
         tools::WindowOptions wo;
         wo.smoke = uiSmoke;
+        // Logoff / shutdown never reaches the console handler once user32 is loaded: save and restore here.
+        wo.onEndSession = [&]() {
+            (void)captureSettings().save(settingsPath);
+            ConsoleCtrlHandler(0);
+        };
         guiExit = tools::runControlWindow(control, tick, wo);
         running = false;
     }

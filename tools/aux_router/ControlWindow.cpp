@@ -340,6 +340,13 @@ private:
     // Copies engine state into the controls. Never calls the engine, so it cannot feed back; a slider that
     // is being dragged keeps the user's position.
     void refreshControls(const Snapshot& s) {
+        // The Studio Flat curve bypasses the woofer EQ, so its sliders would move without changing the sound.
+        for (Ctl c : {Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ}) {
+            if (HWND tb = findControl(c)) {
+                const BOOL want = s.wooferProfile != 0;
+                if ((IsWindowEnabled(tb) != FALSE) != (want != FALSE)) EnableWindow(tb, want);
+            }
+        }
         for (const auto& b : bindings_) {
             switch (b.kind) {
                 case Binding::Slider: {
@@ -466,6 +473,7 @@ private:
 
     // ---- --ui-smoke: drives every control through real window messages and checks the engine's answer ----
     int smokeChecks_ = 0;
+    int endSessionCalls_ = 0;
     std::vector<std::string> smokeFails_;
     std::vector<std::pair<int, int>> smokeTouched_; // (Binding::Kind, id) of every binding exercised
 
@@ -594,6 +602,22 @@ private:
         }
         for (int o : {2, 4, 8}) expect(smokeSelectCombo(kSlopeCombo, o) && snap().wooferSlopeOrder == o, "slope " + std::to_string(o));
         for (int p : {1, 2, 3, 0, 4}) expect(smokeSelectCombo(kProfileCombo, p) && snap().wooferProfile == p, "woofer curve " + std::to_string(p));
+        // Studio Flat bypasses the woofer EQ, so its three sliders must not pretend to work.
+        for (int p : {0, 1}) {
+            smokeSelectCombo(kProfileCombo, p);
+            refresh();
+            for (Ctl c : {Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ})
+                expect((IsWindowEnabled(findControl(c)) != FALSE) == (p != 0), std::string("woofer EQ slider ") + spec(c).label + " enabled state with curve " + std::to_string(p));
+        }
+        // Logoff / shutdown: the window must save and restore through the hook, and only when the session really ends.
+        {
+            const int before = endSessionCalls_;
+            SendMessageW(hwnd_, WM_ENDSESSION, FALSE, 0);
+            expect(endSessionCalls_ == before, "WM_ENDSESSION(FALSE) must not run the end-of-session hook");
+            expect(SendMessageW(hwnd_, WM_QUERYENDSESSION, 0, 0) != 0, "WM_QUERYENDSESSION must allow the session to end");
+            SendMessageW(hwnd_, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+            expect(endSessionCalls_ == before + 1, "WM_ENDSESSION(TRUE) did not run the end-of-session hook");
+        }
         smokeSelectCombo(kProfileCombo, 3);
         expect(closeTo(snapshotValue(snap(), Ctl::WooferEqFreq), 42.0f, 0.5f), "Deep Sub curve did not load its EQ");
         for (int p = 0; p < 4; ++p) expect(smokeSelectCombo(kConvProfileCombo, p) && snap().convolverProfile == p, "convolver profile " + std::to_string(p));
@@ -787,6 +811,14 @@ private:
                 if (opt_.dpiOverride <= 0) applyDpi(HIWORD(w));
                 return 0;
             }
+            case WM_QUERYENDSESSION:
+                return TRUE;
+            case WM_ENDSESSION:
+                if (w) {
+                    ++endSessionCalls_;
+                    if (opt_.onEndSession) opt_.onEndSession();
+                }
+                return 0;
             case WM_CLOSE:
                 KillTimer(h, kTimerId);
                 DestroyWindow(h);
