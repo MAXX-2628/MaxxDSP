@@ -14,6 +14,7 @@
 #include "../../src/dsp/Limiter.hpp"
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
+#include "RouterSettings.hpp"
 
 #include <iostream>
 #include <iomanip>
@@ -136,6 +137,7 @@ int main(int argc, char* argv[]) {
     int initialMode = 0; // 0 = Dual-Hardware Split, 1 = Split-Stereo, 2 = 2.1 Blend
     float initialCrossover = 100.0f; // 100 Hz default clean split (Satellites > 100 Hz, Woofer < 100 Hz)
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
+    bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
     bool noGui = false;
     uint16_t httpPort = 8080;
 
@@ -164,10 +166,13 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--mode" && i + 1 < argc) {
             int m = std::stoi(argv[++i]);
             initialMode = (m >= 1 && m <= 3) ? (m - 1) : 0;
+            modeFlag = true;
         } else if (arg == "--freq" && i + 1 < argc) {
             initialCrossover = std::stof(argv[++i]);
+            freqFlag = true;
         } else if (arg == "--gain" && i + 1 < argc) {
             initialWooferGain = std::stof(argv[++i]);
+            gainFlag = true;
         } else if (arg == "--no-gui") {
             noGui = true;
         } else if (arg == "--port" && i + 1 < argc) {
@@ -310,6 +315,48 @@ int main(int argc, char* argv[]) {
     std::atomic<float> wooferEqFreq{75.0f};  // Curve center freq (20 Hz to 200 Hz)
     std::atomic<float> wooferEqQ{0.707f};   // Curve bandwidth / Q (0.2 to 4.0)
 
+    // User-facing EQ / Dynamic Bass / Convolver / Compressor (all access under dspMutex)
+    routing::ModuleChain modules(sampleRate);
+
+    // Saved settings (%APPDATA%\MaxxDSP\aux_router.json): applied here, before any filter is first configured.
+    // Values are clamped to the same ranges the /api/control handler uses; explicit CLI flags win.
+    const auto settingsPath = tools::RouterSettings::defaultPath();
+    {
+        tools::RouterSettings s;
+        if (tools::RouterSettings::load(settingsPath, s)) {
+            if (!freqFlag) crossoverFreq.store(std::clamp(s.crossoverFreq, 30.0f, 400.0f));
+            if (!gainFlag) aux2GainDb.store(std::clamp(s.aux2GainDb, -40.0f, 30.0f));
+            if (!modeFlag) routingMode.store(static_cast<uint8_t>(std::clamp(s.routingMode, 0, 4)));
+            aux1GainDb.store(std::clamp(s.aux1GainDb, -40.0f, 12.0f));
+            aux1BassDb.store(std::clamp(s.aux1BassDb, -12.0f, 12.0f));
+            aux1TrebleDb.store(std::clamp(s.aux1TrebleDb, -12.0f, 12.0f));
+            masterGainDb.store(std::clamp(s.masterGainDb, -40.0f, 6.0f));
+            bassBoostDb.store(std::clamp(s.bassBoostDb, 0.0f, 18.0f));
+            bassBoostFreq.store(std::clamp(s.bassBoostFreq, 30.0f, 120.0f));
+            phaseInvert.store(s.phaseInvert);
+            satelliteHpBypass.store(s.satHpBypass);
+            if (s.wooferSlopeOrder == 2 || s.wooferSlopeOrder == 4 || s.wooferSlopeOrder == 8) wooferSlopeOrder.store(s.wooferSlopeOrder);
+            wooferKneeQ.store(std::clamp(s.wooferKneeQ, 0.3f, 2.5f));
+            wooferCurveProfile.store(std::clamp(s.wooferCurveProfile, 0, 4));
+            wooferEqGainDb.store(std::clamp(s.wooferEqGainDb, -18.0f, 18.0f));
+            wooferEqFreq.store(std::clamp(s.wooferEqFreq, 20.0f, 200.0f));
+            wooferEqQ.store(std::clamp(s.wooferEqQ, 0.2f, 4.0f));
+            antiRumbleActive.store(s.antiRumbleActive);
+            antiRumbleFreq.store(std::clamp(s.antiRumbleFreq, 10.0f, 80.0f));
+
+            modules.setEqEnabled(s.eqEnabled);
+            for (size_t i = 0; i < 10; ++i) modules.setEqBandGain(i, s.eqBands[i]);
+            modules.setDynamicBassEnabled(s.dynamicBassEnabled);
+            modules.setDynamicBass(s.dynamicBassFreq, s.dynamicBassIntensity);
+            modules.setCompressorEnabled(s.compEnabled);
+            modules.setCompressor(s.compThreshold, s.compRatio, s.compAttack, s.compRelease, s.compMakeup);
+            modules.setConvolverEnabled(s.convolverEnabled);
+            modules.setConvolverProfile(s.convolverProfile);
+            modules.setConvolverWetDry(s.convolverWetDry);
+            std::cout << "[OK] Restored saved settings from " << settingsPath.string() << "\n";
+        }
+    }
+
     // Woofer Low-Pass Filter Cascade (Supports 12 dB, 24 dB, and 48 dB/octave)
     dsp::BiquadFilter wooferLp1;
     dsp::BiquadFilter wooferLp2;
@@ -413,9 +460,6 @@ int main(int argc, char* argv[]) {
         }
     };
     updateAux1ToneFilters();
-
-    // User-facing EQ / Dynamic Bass / Convolver / Compressor (all access under dspMutex)
-    routing::ModuleChain modules(sampleRate);
 
     // Limiters: 90ms release on satellites and 150ms on woofer prevents waveform ripple and limiter chatter
     dsp::PeakLimiter limiterAux1;
@@ -1086,6 +1130,36 @@ int main(int argc, char* argv[]) {
     std::cout << "\x1b[2J\x1b[H";
     std::string statusMsg = initialSynth ? "Source: Dual-Tone Synth (50 Hz Sub + 800 Hz Highs)" : "System active. Play YouTube/Spotify or press [T] to toggle the dual-tone test synth.";
 
+    // Snapshot of every persisted value (mutes, test tone and device choice are deliberately left out).
+    auto captureSettings = [&]() {
+        tools::RouterSettings s;
+        s.aux1GainDb = aux1GainDb.load(); s.aux1BassDb = aux1BassDb.load(); s.aux1TrebleDb = aux1TrebleDb.load();
+        s.aux2GainDb = aux2GainDb.load(); s.masterGainDb = masterGainDb.load();
+        s.bassBoostDb = bassBoostDb.load(); s.bassBoostFreq = bassBoostFreq.load();
+        s.phaseInvert = phaseInvert.load(); s.routingMode = routingMode.load();
+        s.satHpBypass = satelliteHpBypass.load(); s.wooferSlopeOrder = wooferSlopeOrder.load();
+        s.wooferKneeQ = wooferKneeQ.load(); s.wooferCurveProfile = wooferCurveProfile.load();
+        s.wooferEqGainDb = wooferEqGainDb.load(); s.wooferEqFreq = wooferEqFreq.load(); s.wooferEqQ = wooferEqQ.load();
+        s.antiRumbleActive = antiRumbleActive.load(); s.antiRumbleFreq = antiRumbleFreq.load();
+        s.crossoverFreq = crossoverFreq.load();
+        std::lock_guard<std::mutex> lk(dspMutex);
+        s.eqEnabled = modules.eqEnabled();
+        for (size_t i = 0; i < 10; ++i) s.eqBands[i] = modules.eqBandGain(i);
+        s.dynamicBassEnabled = modules.dynamicBassEnabled(); s.dynamicBassFreq = modules.dynamicBassFreq();
+        s.dynamicBassIntensity = modules.dynamicBassIntensity();
+        s.compEnabled = modules.compressorEnabled(); s.compThreshold = modules.compThreshold();
+        s.compRatio = modules.compRatio(); s.compAttack = modules.compAttack();
+        s.compRelease = modules.compRelease(); s.compMakeup = modules.compMakeup();
+        s.convolverEnabled = modules.convolverEnabled(); s.convolverProfile = modules.convolverProfile();
+        s.convolverWetDry = modules.convolverWetDry();
+        return s;
+    };
+    // Autosave: poll for changes; write once the values have been steady for ~1 s (covers HTTP and hotkeys alike).
+    std::string lastSavedJson = captureSettings().toJson();
+    std::string lastSeenJson = lastSavedJson;
+    auto lastChange = std::chrono::steady_clock::now();
+    auto nextPoll = lastChange;
+
     auto startTime = std::chrono::steady_clock::now();
     bool running = true;
     while (running) {
@@ -1094,6 +1168,19 @@ int main(int argc, char* argv[]) {
             if (elapsed >= runSeconds) {
                 running = false;
                 break;
+            }
+        }
+
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= nextPoll) {
+                nextPoll = now + std::chrono::milliseconds(250);
+                const std::string cur = captureSettings().toJson();
+                if (cur != lastSeenJson) { lastSeenJson = cur; lastChange = now; }
+                if (cur != lastSavedJson && now - lastChange >= std::chrono::seconds(1)) {
+                    if (captureSettings().save(settingsPath)) lastSavedJson = cur;
+                    else lastChange = now + std::chrono::seconds(10); // don't hammer a failing disk
+                }
             }
         }
 
@@ -1429,6 +1516,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "\nStopping AUX router...\n";
+    (void)captureSettings().save(settingsPath); // final write on clean exit
     server.stop();
     synthRunning.store(false);
     capture.stop();
