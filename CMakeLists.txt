@@ -153,11 +153,16 @@ set_project_warnings(maxxdsp_live_tuner)
 add_executable(maxxdsp_aux_router
     tools/aux_router/main.cpp
     tools/aux_router/EngineControl.cpp
+    tools/aux_router/ControlWindow.cpp
+    tools/aux_router/aux_router.manifest
 )
 target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_routing
     maxxdsp_device
     maxxdsp_config
+    comctl32
+    user32
+    gdi32
 )
 set_project_warnings(maxxdsp_aux_router)
 

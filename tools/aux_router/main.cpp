@@ -14,6 +14,7 @@
 #include "../../src/routing/ModuleChain.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
+#include "ControlWindow.hpp"
 
 #include <array>
 #include <filesystem>
@@ -129,7 +130,7 @@ int main(int argc, char* argv[]) {
     float initialCrossover = 100.0f; // 100 Hz default clean split (Satellites > 100 Hz, Woofer < 100 Hz)
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
     bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
-    bool noGui = false;
+    bool noGui = false, showConsole = false, uiSmoke = false;
     std::filesystem::path settingsOverride;
 
     for (int i = 1; i < argc; ++i) {
@@ -141,7 +142,9 @@ int main(int argc, char* argv[]) {
             std::cout << "  --mode <1|2|3>         1 = Dual-Hardware Split (Default), 2 = Split-Stereo, 3 = 2.1 Blend\n";
             std::cout << "  --freq <Hz>            Initial crossover cutoff frequency (30 - 400 Hz, default 100 Hz)\n";
             std::cout << "  --gain <dB>            Initial woofer bass volume gain (-40 to +30 dB)\n";
-            std::cout << "  --no-gui               Run in headless console mode without opening the Studio UI\n";
+            std::cout << "  --no-gui               Run in headless console mode without opening the control window\n";
+            std::cout << "  --console              Keep the console window visible next to the control window\n";
+            std::cout << "  --ui-smoke             Drive every control of the window, check the results, then exit\n";
             std::cout << "  --settings <file>      Use this settings file instead of %APPDATA%\\MaxxDSP\\aux_router.json\n";
             std::cout << "  --no-switch-default    Do not change Windows default playback device\n";
             std::cout << "  --autostart            Start immediately without confirmation prompt\n";
@@ -166,6 +169,11 @@ int main(int argc, char* argv[]) {
             gainFlag = true;
         } else if (arg == "--no-gui") {
             noGui = true;
+        } else if (arg == "--console") {
+            showConsole = true;
+        } else if (arg == "--ui-smoke") {
+            uiSmoke = true;
+            autostart = true;
         } else if (arg == "--settings" && i + 1 < argc) {
             settingsOverride = argv[++i];
         } else if (arg == "--no-switch-default") {
@@ -845,6 +853,16 @@ int main(int argc, char* argv[]) {
         return true;
     };
 
+    // GUI mode (default): the window's message loop replaces the console loop; the shutdown tail below is shared.
+    int guiExit = 0;
+    if (!noGui) {
+        if (!showConsole) ShowWindow(GetConsoleWindow(), SW_HIDE);
+        tools::WindowOptions wo;
+        wo.smoke = uiSmoke;
+        guiExit = tools::runControlWindow(control, tick, wo);
+        running = false;
+    }
+
     while (running) {
         if (!tick()) break;
 
@@ -1160,5 +1178,5 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "[OK] MaxxDSP stopped cleanly.\n";
-    return 0;
+    return guiExit;
 }
