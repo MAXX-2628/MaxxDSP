@@ -46,3 +46,5 @@ Env/tools/*
 # Crash dumps and traces
 *.dmp
 *.etl
+
+installer/Output/
