@@ -48,3 +48,6 @@ Env/tools/*
 *.etl
 
 installer/Output/
+
+# The built installer is kept in the repo
+!dist/*.exe
