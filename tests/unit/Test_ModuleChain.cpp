@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 using maxxdsp::routing::ModuleChain;
 
@@ -149,4 +150,34 @@ TEST(ModuleChain, RunsFasterThanRealTime) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::printf("    ModuleChain: 1 s of stereo audio took %.1f ms (sink %.3f)\n", ms, sink);
     EXPECT_TRUE(ms < 1000.0);
+}
+
+TEST(ModuleChain, NonFiniteValuesAreIgnored) {
+    ModuleChain c(kRate);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    c.setEqBandGain(3, 4.0f);
+    c.setEqBandGain(3, nan);
+    c.setEqBandGain(3, inf);
+    EXPECT_EQ(c.eqBandGain(3), 4.0f);
+    c.setDynamicBass(nan, inf);
+    EXPECT_NEAR(c.dynamicBassFreq(), 75.0f, 1e-4f);
+    EXPECT_NEAR(c.dynamicBassIntensity(), 0.45f, 1e-4f);
+    c.setCompressor(nan, inf, nan, -inf, nan);
+    EXPECT_NEAR(c.compThreshold(), -16.0f, 1e-4f);
+    EXPECT_NEAR(c.compRatio(), 3.0f, 1e-4f);
+    EXPECT_NEAR(c.compAttack(), 12.0f, 1e-4f);
+    EXPECT_NEAR(c.compRelease(), 140.0f, 1e-4f);
+    EXPECT_NEAR(c.compMakeup(), 2.5f, 1e-4f);
+    c.setConvolverWetDry(nan);
+    EXPECT_NEAR(c.convolverWetDry(), 0.20f, 1e-4f);
+    // and the audio must still be finite afterwards
+    bool finite = true;
+    for (int i = 0; i < 4800; ++i) {
+        float l = 0.5f * std::sin(2.0f * kPi * 200.0f * i / kRate), r = l;
+        c.processInput(l, r);
+        c.processAux1(l, r);
+        if (!std::isfinite(l) || !std::isfinite(r)) finite = false;
+    }
+    EXPECT_TRUE(finite);
 }

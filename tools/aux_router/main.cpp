@@ -15,6 +15,7 @@
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
 #include "RouterSettings.hpp"
+#include "QueryParam.hpp"
 
 #include <iostream>
 #include <iomanip>
@@ -834,13 +835,20 @@ int main(int argc, char* argv[]) {
 
         if (req.path == "/api/control") {
             auto parseParam = [&](const std::string& key) -> std::string {
-                std::string full = req.query.empty() ? req.body : req.query;
-                size_t p = full.find(key + "=");
-                if (p == std::string::npos) return "";
-                p += key.size() + 1;
-                size_t end = full.find('&', p);
-                return full.substr(p, (end == std::string::npos ? full.size() : end) - p);
+                return tools::queryParam(req.query.empty() ? req.body : req.query, key);
             };
+
+            // std::stof accepts "nan"/"inf" and one NaN permanently poisons a filter's state:
+            // refuse the whole request (HttpServer turns the throw into HTTP 400) before applying anything.
+            {
+                const std::string all = req.query.empty() ? req.body : req.query;
+                for (size_t p = all.find('='); p != std::string::npos; p = all.find('=', p)) {
+                    const char* s = all.c_str() + ++p;
+                    char* end = nullptr;
+                    const double v = std::strtod(s, &end);
+                    if (end != s && !std::isfinite(v)) throw std::invalid_argument("non-finite value");
+                }
+            }
 
             std::string cXover = parseParam("crossoverFreq");
             if (!cXover.empty()) {
@@ -1094,12 +1102,7 @@ int main(int argc, char* argv[]) {
 
         if (req.path == "/api/switch_devices") {
             auto parseParam = [&](const std::string& key) -> std::string {
-                std::string full = req.query;
-                size_t p = full.find(key + "=");
-                if (p == std::string::npos) return "";
-                p += key.size() + 1;
-                size_t end = full.find('&', p);
-                return full.substr(p, (end == std::string::npos ? full.size() : end) - p);
+                return tools::queryParam(req.query, key);
             };
 
             std::string s1 = parseParam("aux1");

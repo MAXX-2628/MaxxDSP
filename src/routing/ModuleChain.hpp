@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <string_view>
 
@@ -38,7 +39,7 @@ public:
     [[nodiscard]] bool eqEnabled() const noexcept { return m_eqOn; }
 
     void setEqBandGain(size_t band, float db) {
-        if (band >= dsp::NUM_EQ_BANDS) return;
+        if (band >= dsp::NUM_EQ_BANDS || !std::isfinite(db)) return;
         m_eqGain[band] = std::clamp(db, -15.0f, 15.0f);
         for (auto& e : m_eq) e.setBandGain(band, m_eqGain[band]);
     }
@@ -60,8 +61,8 @@ public:
     // --- Dynamic Bass ---
     void setDynamicBassEnabled(bool on) { m_bassOn = on; for (auto& b : m_bass) b.setEnabled(on); }
     void setDynamicBass(float freqHz, float intensity) {
-        m_bassFreq = std::clamp(freqHz, 40.0f, 160.0f);
-        m_bassIntensity = std::clamp(intensity, 0.0f, 1.0f);
+        m_bassFreq = std::clamp(keep(freqHz, m_bassFreq), 40.0f, 160.0f);
+        m_bassIntensity = std::clamp(keep(intensity, m_bassIntensity), 0.0f, 1.0f);
         for (auto& b : m_bass) b.setParameters(m_bassFreq, m_bassIntensity);
     }
     [[nodiscard]] bool dynamicBassEnabled() const noexcept { return m_bassOn; }
@@ -75,7 +76,7 @@ public:
         for (auto& c : m_conv) c.setProfile(m_convProfile);
     }
     void setConvolverWetDry(float wet) {
-        m_convWet = std::clamp(wet, 0.0f, 1.0f);
+        m_convWet = std::clamp(keep(wet, m_convWet), 0.0f, 1.0f);
         for (auto& c : m_conv) c.setWetDry(m_convWet);
     }
     [[nodiscard]] bool convolverEnabled() const noexcept { return m_convOn; }
@@ -89,11 +90,11 @@ public:
         m_compWoofer.setEnabled(on);
     }
     void setCompressor(float thresholdDb, float ratio, float attackMs, float releaseMs, float makeupDb) {
-        m_compThreshold = std::clamp(thresholdDb, -40.0f, 0.0f);
-        m_compRatio = std::clamp(ratio, 1.0f, 10.0f);
-        m_compAttack = std::clamp(attackMs, 0.5f, 50.0f);
-        m_compRelease = std::clamp(releaseMs, 20.0f, 500.0f);
-        m_compMakeup = std::clamp(makeupDb, 0.0f, 18.0f);
+        m_compThreshold = std::clamp(keep(thresholdDb, m_compThreshold), -40.0f, 0.0f);
+        m_compRatio = std::clamp(keep(ratio, m_compRatio), 1.0f, 10.0f);
+        m_compAttack = std::clamp(keep(attackMs, m_compAttack), 0.5f, 50.0f);
+        m_compRelease = std::clamp(keep(releaseMs, m_compRelease), 20.0f, 500.0f);
+        m_compMakeup = std::clamp(keep(makeupDb, m_compMakeup), 0.0f, 18.0f);
         m_compAux1.configure(m_compThreshold, m_compRatio, m_compAttack, m_compRelease, 6.0f, m_compMakeup);
         m_compWoofer.configure(m_compThreshold, m_compRatio, m_compAttack, m_compRelease, 6.0f, m_compMakeup);
     }
@@ -118,6 +119,9 @@ public:
     }
 
 private:
+    // NaN/inf must never reach a filter or envelope state: one poisons it permanently.
+    static float keep(float v, float current) noexcept { return std::isfinite(v) ? v : current; }
+
     std::array<dsp::ParametricEq, 2> m_eq;
     std::array<dsp::DynamicBass, 2> m_bass;
     std::array<dsp::Convolver, 2> m_conv;
