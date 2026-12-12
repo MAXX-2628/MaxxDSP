@@ -170,6 +170,10 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
 )
 set_project_warnings(maxxdsp_aux_router)
 
+add_executable(maxxdsp_driver_selftest tools/driver_selftest/main.cpp)
+target_link_libraries(maxxdsp_driver_selftest PRIVATE maxxdsp_device)
+set_project_warnings(maxxdsp_driver_selftest)
+
 # -----------------------------------------------------------------------------
 # maxxdsp_tests
 # -----------------------------------------------------------------------------
@@ -189,6 +193,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_EngineControl.cpp
     tests/unit/Test_IngestDevice.cpp
     tests/unit/Test_DefaultDeviceGuard.cpp
+    tests/unit/Test_ToneDetect.cpp
     tools/aux_router/EngineControl.cpp
     tests/dsp/Test_BiquadFilter.cpp
     tests/dsp/Test_Crossover.cpp
