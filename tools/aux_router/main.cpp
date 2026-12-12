@@ -60,6 +60,14 @@ static std::string makeVuBar(float db, int maxChars = 20) {
 }
 
 // Global cleanup handler for unexpected shutdown / Ctrl+C
+static std::string wideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(n > 0 ? n : 0, '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
 static std::wstring g_originalDefaultDeviceId;
 static device::DeviceEnumerator* g_pEnumerator = nullptr;
 
@@ -189,6 +197,23 @@ int main(int argc, char* argv[]) {
             runSeconds = std::stoi(argv[++i]);
             autostart = true;
         }
+    }
+
+    // Saved settings (%APPDATA%\MaxxDSP\aux_router.json). Read here so the remembered output devices can be
+    // chosen below; the rest is applied once the DSP objects exist. Explicit --aux1/--aux2 beat saved devices.
+    const auto settingsPath = tools::RouterSettings::defaultPath();
+    tools::RouterSettings saved;
+    const bool haveSaved = tools::RouterSettings::load(settingsPath, saved);
+    auto pickSavedDevice = [&](const std::string& savedId) -> int {
+        if (savedId.empty()) return -1;
+        for (size_t p = 0; p < physicalIndices.size(); ++p) {
+            if (wideToUtf8(allDevices[physicalIndices[p]].id) == savedId) return static_cast<int>(p + 1);
+        }
+        return -1; // device unplugged or renamed: fall back to the automatic choice
+    };
+    if (haveSaved) {
+        if (chosenAux1 < 1) chosenAux1 = pickSavedDevice(saved.aux1DeviceId);
+        if (chosenAux2 < 1) chosenAux2 = pickSavedDevice(saved.aux2DeviceId);
     }
 
     if (chosenAux1 < 1 || chosenAux1 > static_cast<int>(physicalIndices.size())) {
@@ -321,10 +346,9 @@ int main(int argc, char* argv[]) {
 
     // Saved settings (%APPDATA%\MaxxDSP\aux_router.json): applied here, before any filter is first configured.
     // Values are clamped to the same ranges the /api/control handler uses; explicit CLI flags win.
-    const auto settingsPath = tools::RouterSettings::defaultPath();
     {
-        tools::RouterSettings s;
-        if (tools::RouterSettings::load(settingsPath, s)) {
+        const tools::RouterSettings& s = saved;
+        if (haveSaved) {
             if (!freqFlag) crossoverFreq.store(std::clamp(s.crossoverFreq, 30.0f, 400.0f));
             if (!gainFlag) aux2GainDb.store(std::clamp(s.aux2GainDb, -40.0f, 30.0f));
             if (!modeFlag) routingMode.store(static_cast<uint8_t>(std::clamp(s.routingMode, 0, 4)));
@@ -1154,6 +1178,8 @@ int main(int argc, char* argv[]) {
         s.compRelease = modules.compRelease(); s.compMakeup = modules.compMakeup();
         s.convolverEnabled = modules.convolverEnabled(); s.convolverProfile = modules.convolverProfile();
         s.convolverWetDry = modules.convolverWetDry();
+        s.aux1DeviceId = wideToUtf8(allDevices[aux1RawIdx].id);
+        s.aux2DeviceId = wideToUtf8(allDevices[aux2RawIdx].id);
         return s;
     };
     // Autosave: poll for changes; write once the values have been steady for ~1 s (covers HTTP and hotkeys alike).

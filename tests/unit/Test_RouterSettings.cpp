@@ -24,6 +24,8 @@ RouterSettings nonDefault() {
     s.compEnabled = false; s.compThreshold = -22.5f; s.compRatio = 4.5f; s.compAttack = 7.5f;
     s.compRelease = 210.0f; s.compMakeup = 5.5f;
     s.convolverEnabled = true; s.convolverProfile = 2; s.convolverWetDry = 0.65f;
+    s.aux1DeviceId = "{0.0.0.00000000}.{8b1c-77aa}";
+    s.aux2DeviceId = "odd \"name\" with \ backslash";
     return s;
 }
 } // namespace
@@ -101,4 +103,22 @@ TEST(RouterSettings, NonFiniteNumbersAreIgnored) {
     EXPECT_EQ(out.compRatio, 3.0f);
     EXPECT_EQ(out.crossoverFreq, 100.0f);
     EXPECT_EQ(out.compAttack, 8.0f);
+}
+
+TEST(RouterSettings, DeviceIdsDefaultEmptyAndRoundTrip) {
+    RouterSettings d;
+    EXPECT_EQ(d.aux1DeviceId, std::string(""));
+    EXPECT_EQ(d.aux2DeviceId, std::string(""));
+    const RouterSettings a = nonDefault();
+    RouterSettings b;
+    EXPECT_TRUE(RouterSettings::fromJson(a.toJson(), b));
+    EXPECT_EQ(b.aux1DeviceId, a.aux1DeviceId);
+    EXPECT_EQ(b.aux2DeviceId, a.aux2DeviceId); // quotes and backslashes survive the escaping
+}
+
+TEST(RouterSettings, UnterminatedDeviceIdIsIgnored) {
+    RouterSettings out;
+    EXPECT_TRUE(RouterSettings::fromJson("{\"compRatio\": 5, \"aux1DeviceId\": \"{0.0.0.0", out));
+    EXPECT_EQ(out.aux1DeviceId, std::string(""));
+    EXPECT_EQ(out.compRatio, 5.0f);
 }

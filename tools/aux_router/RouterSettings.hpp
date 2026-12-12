@@ -39,11 +39,16 @@ struct RouterSettings {
     int convolverProfile = 0;
     float convolverWetDry = 0.20f;
 
+    // Windows endpoint IDs of the chosen outputs ("" = none saved: use the automatic choice).
+    std::string aux1DeviceId, aux2DeviceId;
+
     [[nodiscard]] std::string toJson() const {
         std::string j = "{\n";
         for (const auto& f : floats()) j += "  \"" + std::string(f.key) + "\": " + num(this->*f.ptr) + ",\n";
         for (const auto& f : ints()) j += "  \"" + std::string(f.key) + "\": " + std::to_string(this->*f.ptr) + ",\n";
         for (const auto& f : bools()) j += "  \"" + std::string(f.key) + "\": " + (this->*f.ptr ? "true" : "false") + ",\n";
+        j += "  \"aux1DeviceId\": " + quote(aux1DeviceId) + ",\n";
+        j += "  \"aux2DeviceId\": " + quote(aux2DeviceId) + ",\n";
         j += "  \"eqBands\": [";
         for (size_t i = 0; i < eqBands.size(); ++i) j += (i ? ", " : "") + num(eqBands[i]);
         j += "]\n}\n";
@@ -58,6 +63,8 @@ struct RouterSettings {
         for (const auto& f : floats()) if (findNumber(json, f.key, v)) out.*f.ptr = static_cast<float>(v);
         for (const auto& f : ints()) if (findNumber(json, f.key, v)) out.*f.ptr = static_cast<int>(v);
         for (const auto& f : bools()) findBool(json, f.key, out.*f.ptr);
+        findString(json, "aux1DeviceId", out.aux1DeviceId);
+        findString(json, "aux2DeviceId", out.aux2DeviceId);
         parseBands(json, out.eqBands);
         return true;
     }
@@ -169,6 +176,28 @@ private:
         if (p == std::string::npos) return;
         if (j.compare(p, 4, "true") == 0) out = true;
         else if (j.compare(p, 5, "false") == 0) out = false;
+    }
+
+    static std::string quote(const std::string& s) {
+        std::string o = "\"";
+        for (char c : s) {
+            if (c == '"' || c == '\\') { o += '\\'; o += c; }
+            else if (static_cast<unsigned char>(c) < 0x20) o += ' ';
+            else o += c;
+        }
+        return o + "\"";
+    }
+
+    // Reads a JSON string value; an unterminated string is ignored.
+    static void findString(const std::string& j, const char* key, std::string& out) {
+        size_t p = valueStart(j, key);
+        if (p == std::string::npos || p >= j.size() || j[p] != '"') return;
+        std::string v;
+        for (++p; p < j.size(); ++p) {
+            if (j[p] == '\\' && p + 1 < j.size()) { v += j[++p]; continue; }
+            if (j[p] == '"') { out = v; return; }
+            v += j[p];
+        }
     }
 
     // Reads `"eqBands": [n, n, ...]`. An unterminated array is ignored as a whole.
