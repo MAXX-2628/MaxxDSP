@@ -13,6 +13,7 @@
 #include "../../src/dsp/BiquadFilter.hpp"
 #include "../../src/dsp/Limiter.hpp"
 #include "../../src/dsp/PeakRmsDetector.hpp"
+#include "../../src/routing/ModuleChain.hpp"
 
 #include <iostream>
 #include <iomanip>
@@ -21,6 +22,7 @@
 #include <thread>
 #include <chrono>
 #include <atomic>
+#include <mutex>
 #include <vector>
 #include <cmath>
 #include <numbers>
@@ -230,8 +232,18 @@ int main(int argc, char* argv[]) {
     size_t aux1RawIdx = physicalIndices[chosenAux1 - 1];
     size_t aux2RawIdx = physicalIndices[chosenAux2 - 1];
 
+    // Initialize Capture Client on MaxxDSP Audio Device (or default if not found)
+    device::WasapiCaptureClient capture;
+    std::wstring captureDeviceId = (ingestDeviceIdx != SIZE_MAX) ? allDevices[ingestDeviceIdx].id : L"";
+    if (!capture.initializeLoopback(captureDeviceId)) {
+        std::cerr << "[ERROR] Could not initialize WASAPI loopback capture.\n";
+        return 1;
+    }
+
+    // Capture device defines the master pipeline and DSP sample rate
     const float sampleRate = static_cast<float>(
-        allDevices[aux1RawIdx].sampleRate > 0 ? allDevices[aux1RawIdx].sampleRate : 48000
+        capture.sampleRate() > 0 ? capture.sampleRate() :
+        (allDevices[aux1RawIdx].sampleRate > 0 ? allDevices[aux1RawIdx].sampleRate : 48000)
     );
 
     // Initialize AUX 1 Client
@@ -247,14 +259,6 @@ int main(int argc, char* argv[]) {
     if (!clientAux2.initialize(allDevices[aux2RawIdx].id)) {
         std::cerr << "[ERROR] Could not initialize AUX 2 device: ";
         std::wcout << allDevices[aux2RawIdx].friendlyName << L"\n";
-        return 1;
-    }
-
-    // Initialize Capture Client on MaxxDSP Audio Device (or default if not found)
-    device::WasapiCaptureClient capture;
-    std::wstring captureDeviceId = (ingestDeviceIdx != SIZE_MAX) ? allDevices[ingestDeviceIdx].id : L"";
-    if (!capture.initializeLoopback(captureDeviceId)) {
-        std::cerr << "[ERROR] Could not initialize WASAPI loopback capture.\n";
         return 1;
     }
 
@@ -287,6 +291,12 @@ int main(int argc, char* argv[]) {
     std::atomic<bool> useTestTone{initialSynth};
     std::atomic<uint8_t> routingMode{static_cast<uint8_t>(initialMode)};
     std::atomic<uint64_t> totalInputFrames{0};
+    std::atomic<uint32_t> aux1Starves{0}; // playback found too little buffered audio
+    std::atomic<uint32_t> aux2Starves{0};
+    std::atomic<uint32_t> ringOverruns{0}; // capture side had to drop audio because a ring was full
+
+    // Guards filter coefficients/state: the HTTP thread retunes them while the audio thread runs them.
+    std::mutex dspMutex;
 
     // Filters & Limiters
     dsp::LinkwitzRileyCrossover crossoverL;
@@ -310,6 +320,7 @@ int main(int argc, char* argv[]) {
     dsp::BiquadFilter wooferEqFilter;
 
     auto updateWooferFilters = [&]() {
+        std::lock_guard<std::mutex> lk(dspMutex);
         float fc = crossoverFreq.load(std::memory_order_relaxed);
         float q = wooferKneeQ.load(std::memory_order_relaxed);
         auto lpCoeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::Lowpass, sampleRate, fc, q);
@@ -342,6 +353,7 @@ int main(int argc, char* argv[]) {
     dsp::BiquadFilter subsonicFilter1;
     dsp::BiquadFilter subsonicFilter2;
     auto updateSubsonicFilter = [&]() {
+        std::lock_guard<std::mutex> lk(dspMutex);
         float f = antiRumbleFreq.load(std::memory_order_relaxed);
         auto coeffs = dsp::BiquadCoefficients::makeFilter(dsp::FilterType::Highpass, sampleRate, f, 0.70710678f);
         subsonicFilter1.setCoefficients(coeffs);
@@ -352,6 +364,7 @@ int main(int argc, char* argv[]) {
     // Parametric Sub-Bass Punch Filter
     dsp::BiquadFilter bassPunchFilter;
     auto updateBassPunch = [&]() {
+        std::lock_guard<std::mutex> lk(dspMutex);
         float boost = bassBoostDb.load(std::memory_order_relaxed);
         float freq = bassBoostFreq.load(std::memory_order_relaxed);
         if (boost > 0.01f) {
@@ -371,6 +384,7 @@ int main(int argc, char* argv[]) {
     dsp::BiquadFilter aux1TrebleFilterR;
 
     auto updateAux1ToneFilters = [&]() {
+        std::lock_guard<std::mutex> lk(dspMutex);
         float b = aux1BassDb.load(std::memory_order_relaxed);
         float t = aux1TrebleDb.load(std::memory_order_relaxed);
 
@@ -399,6 +413,9 @@ int main(int argc, char* argv[]) {
         }
     };
     updateAux1ToneFilters();
+
+    // User-facing EQ / Dynamic Bass / Convolver / Compressor (all access under dspMutex)
+    routing::ModuleChain modules(sampleRate);
 
     // Limiters: 90ms release on satellites and 150ms on woofer prevents waveform ripple and limiter chatter
     dsp::PeakLimiter limiterAux1;
@@ -442,8 +459,8 @@ int main(int argc, char* argv[]) {
     std::vector<float> bufAux1Dispatch(MAX_BLOCK * 2, 0.0f);
     std::vector<float> bufAux2Dispatch(MAX_BLOCK * 2, 0.0f);
 
-    auto processAudioBlock = [&](const float* inInterleaved, uint32_t frameCount) {
-        const uint32_t frames = std::min(frameCount, static_cast<uint32_t>(MAX_BLOCK));
+    auto processChunk = [&](const float* inInterleaved, uint32_t frames) {
+        std::lock_guard<std::mutex> lk(dspMutex);
         const float fc = crossoverFreq.load(std::memory_order_relaxed);
         const bool active = crossoverActive.load(std::memory_order_relaxed);
         const bool satBypass = satelliteHpBypass.load(std::memory_order_relaxed) || !active;
@@ -473,6 +490,7 @@ int main(int argc, char* argv[]) {
         for (uint32_t f = 0; f < frames; ++f) {
             bufInL[f] = inInterleaved[f * 2 + 0];
             bufInR[f] = inInterleaved[f * 2 + 1];
+            modules.processInput(bufInL[f], bufInR[f]); // EQ -> Dynamic Bass -> Convolver (meterIn above stays raw)
         }
 
         crossoverL.processBlock(bufInL.data(), bufLowL.data(), bufHighL.data(), frames);
@@ -490,6 +508,7 @@ int main(int argc, char* argv[]) {
             satR = aux1BassFilterR.processSample(satR);
             satL = aux1TrebleFilterL.processSample(satL);
             satR = aux1TrebleFilterR.processSample(satR);
+            modules.processAux1(satL, satR);
 
             // Acoustic sum: 0.7071 * (InL + InR) for equal acoustic energy
             float monoBass = 0.7071f * (bufInL[f] + bufInR[f]) * wooferGain;
@@ -522,6 +541,8 @@ int main(int argc, char* argv[]) {
             if (invert) {
                 monoBass = -monoBass;
             }
+
+            monoBass = modules.processWoofer(monoBass);
 
             bufSatInterleaved[f * 2 + 0] = satL;
             bufSatInterleaved[f * 2 + 1] = satR;
@@ -562,11 +583,21 @@ int main(int argc, char* argv[]) {
             std::fill_n(bufAux2Dispatch.data(), frames * 2, 0.0f);
         }
 
-        ringAux1.write(bufAux1Dispatch.data(), frames * 2);
-        ringAux2.write(bufAux2Dispatch.data(), frames * 2);
+        if (ringAux1.write(bufAux1Dispatch.data(), frames * 2) < frames * 2 ||
+            ringAux2.write(bufAux2Dispatch.data(), frames * 2) < frames * 2) {
+            ringOverruns.fetch_add(1, std::memory_order_relaxed);
+        }
 
         meterAux1.processBlock(bufAux1Dispatch.data(), frames * 2);
         meterAux2.processBlock(bufAux2Dispatch.data(), frames * 2);
+    };
+
+    // Capture packets can exceed MAX_BLOCK (e.g. bursts at 192 kHz): process them in chunks, never truncate.
+    auto processAudioBlock = [&](const float* in, uint32_t frameCount) {
+        for (uint32_t done = 0; done < frameCount; done += static_cast<uint32_t>(MAX_BLOCK)) {
+            processChunk(in + static_cast<size_t>(done) * 2,
+                         std::min(frameCount - done, static_cast<uint32_t>(MAX_BLOCK)));
+        }
     };
 
     // Capture Callback from Windows
@@ -576,84 +607,49 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    // AUX 1 Playback Worker Callback (with Fractional Resampler to endpoint native rate)
-    std::vector<float> resampleInAux1(16384, 0.0f);
-    std::vector<float> resampleOutAux1(16384, 0.0f);
-    clientAux1.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
-        const uint32_t outRate = clientAux1.sampleRate();
-        const double ratio = static_cast<double>(sampleRate) / static_cast<double>(outRate);
-        const size_t inFramesNeeded = static_cast<size_t>(std::ceil(frameCount * ratio)) + 4;
-        const size_t inSamplesNeeded = inFramesNeeded * chCount;
+    // Playback callback shared by both AUX endpoints: ring read -> resample (+ clock-drift trim) -> limiter.
+    // Same-rate endpoints take the same path; with no drift to trim the resampler is a bit-exact copy.
+    constexpr size_t CUSHION_SAMPLES = 7680;  // 80 ms @ 48 kHz stereo; also the drift-control target
+    constexpr size_t DRIFT_DEADBAND  = 2000;  // cushion wander tolerated before the speed is trimmed
+    auto makeRender = [&](device::WasapiPlaybackClient& client, audio::SpscRingBuffer<float>& ring,
+                          audio::FractionalResampler& resampler, dsp::PeakLimiter& limiter,
+                          std::atomic<uint32_t>& starves) {
+        return [&, inBuf = std::vector<float>(65536), outBuf = std::vector<float>(65536), rebuffering = true]
+               (float* output, uint32_t frameCount, uint32_t chCount) mutable {
+            const size_t outSamples = static_cast<size_t>(frameCount) * chCount;
+            const double ratio = static_cast<double>(static_cast<uint32_t>(sampleRate)) / client.sampleRate();
+            const size_t inFramesNeeded = static_cast<size_t>(std::ceil(frameCount * ratio)) + 4;
+            const size_t inSamples = inFramesNeeded * chCount;
+            const size_t avail = ring.availableToRead();
 
-        if (ringAux1.availableToRead() < inSamplesNeeded) {
-            std::fill_n(output, frameCount * chCount, 0.0f);
-            return;
-        }
+            // After a starve stay silent until the cushion is rebuilt, otherwise it keeps stuttering at the edge.
+            if (rebuffering) {
+                if (avail < std::max(CUSHION_SAMPLES, inSamples)) { std::fill_n(output, outSamples, 0.0f); return; }
+                rebuffering = false;
+            }
+            if (avail < inSamples) {
+                rebuffering = true;
+                starves.fetch_add(1, std::memory_order_relaxed);
+                std::fill_n(output, outSamples, 0.0f);
+                return;
+            }
 
-        if (inSamplesNeeded > resampleInAux1.size()) {
-            resampleInAux1.resize(inSamplesNeeded * 2);
-        }
-        ringAux1.read(resampleInAux1.data(), inSamplesNeeded);
+            // Proportional clock-drift trim around the cushion target (max +-0.08%): buffer fill steers the speed.
+            const double err = static_cast<double>(avail) - static_cast<double>(CUSHION_SAMPLES);
+            const double excess = std::max(0.0, std::abs(err) - static_cast<double>(DRIFT_DEADBAND));
+            const double drift = std::clamp(std::copysign(excess, err) * 1.0e-7, -0.0008, 0.0008);
 
-        const size_t outSamples = frameCount * chCount;
-        if (outSamples > resampleOutAux1.size()) {
-            resampleOutAux1.resize(outSamples * 2);
-        }
+            if (inSamples > inBuf.size()) inBuf.resize(inSamples * 2);   // only if an unusually large block shows up
+            if (outSamples > outBuf.size()) outBuf.resize(outSamples * 2);
+            ring.peek(inBuf.data(), inSamples);
+            const size_t consumed = resampler.process(inBuf.data(), inFramesNeeded, outBuf.data(), frameCount, drift);
+            ring.discard(consumed * chCount);
 
-        // Adaptive drift compensation: target ~7680 samples cushion
-        const size_t avail = ringAux1.availableToRead();
-        double drift = 0.0;
-        if (avail > 14000) {
-            drift = 0.0008;
-        } else if (avail < 2500) {
-            drift = -0.0008;
-        }
-
-        resamplerAux1.process(resampleInAux1.data(), inFramesNeeded, resampleOutAux1.data(), frameCount, drift);
-
-        for (size_t s = 0; s < outSamples; ++s) {
-            output[s] = limiterAux1.processSample(resampleOutAux1[s]);
-        }
-    });
-
-    // AUX 2 Playback Worker Callback (Woofer Bass Only with Fractional Resampler)
-    std::vector<float> resampleInAux2(16384, 0.0f);
-    std::vector<float> resampleOutAux2(16384, 0.0f);
-    clientAux2.setRenderCallback([&](float* output, uint32_t frameCount, uint32_t chCount) {
-        const uint32_t outRate = clientAux2.sampleRate();
-        const double ratio = static_cast<double>(sampleRate) / static_cast<double>(outRate);
-        const size_t inFramesNeeded = static_cast<size_t>(std::ceil(frameCount * ratio)) + 4;
-        const size_t inSamplesNeeded = inFramesNeeded * chCount;
-
-        if (ringAux2.availableToRead() < inSamplesNeeded) {
-            std::fill_n(output, frameCount * chCount, 0.0f);
-            return;
-        }
-
-        if (inSamplesNeeded > resampleInAux2.size()) {
-            resampleInAux2.resize(inSamplesNeeded * 2);
-        }
-        ringAux2.read(resampleInAux2.data(), inSamplesNeeded);
-
-        const size_t outSamples = frameCount * chCount;
-        if (outSamples > resampleOutAux2.size()) {
-            resampleOutAux2.resize(outSamples * 2);
-        }
-
-        const size_t avail = ringAux2.availableToRead();
-        double drift = 0.0;
-        if (avail > 14000) {
-            drift = 0.0008;
-        } else if (avail < 2500) {
-            drift = -0.0008;
-        }
-
-        resamplerAux2.process(resampleInAux2.data(), inFramesNeeded, resampleOutAux2.data(), frameCount, drift);
-
-        for (size_t s = 0; s < outSamples; ++s) {
-            output[s] = limiterAux2.processSample(resampleOutAux2[s]);
-        }
-    });
+            for (size_t i = 0; i < outSamples; ++i) output[i] = limiter.processSample(outBuf[i]);
+        };
+    };
+    clientAux1.setRenderCallback(makeRender(clientAux1, ringAux1, resamplerAux1, limiterAux1, aux1Starves));
+    clientAux2.setRenderCallback(makeRender(clientAux2, ringAux2, resamplerAux2, limiterAux2, aux2Starves));
 
     // Start all audio pipelines
     clientAux1.start();
@@ -730,6 +726,26 @@ int main(int argc, char* argv[]) {
         }
 
         if (req.path == "/api/status") {
+            std::ostringstream mod;
+            {
+                std::lock_guard<std::mutex> lk(dspMutex);
+                auto b = [](bool v) { return v ? "true" : "false"; };
+                mod << ",\"eqEnabled\":" << b(modules.eqEnabled()) << ",\"eqBands\":[";
+                for (size_t i = 0; i < 10; ++i) mod << (i ? "," : "") << modules.eqBandGain(i);
+                mod << "],\"dynamicBassEnabled\":" << b(modules.dynamicBassEnabled())
+                    << ",\"dynamicBassIntensity\":" << modules.dynamicBassIntensity()
+                    << ",\"dynamicBassFreq\":" << modules.dynamicBassFreq()
+                    << ",\"compEnabled\":" << b(modules.compressorEnabled())
+                    << ",\"compThreshold\":" << modules.compThreshold()
+                    << ",\"compRatio\":" << modules.compRatio()
+                    << ",\"compAttack\":" << modules.compAttack()
+                    << ",\"compRelease\":" << modules.compRelease()
+                    << ",\"compMakeup\":" << modules.compMakeup()
+                    << ",\"meterCompGr\":" << modules.gainReductionDb()
+                    << ",\"convolverEnabled\":" << b(modules.convolverEnabled())
+                    << ",\"convolverProfile\":" << modules.convolverProfile()
+                    << ",\"convolverWetDry\":" << modules.convolverWetDry();
+            }
             std::ostringstream json;
             json << "{\"crossoverFreq\":" << crossoverFreq.load(std::memory_order_relaxed)
                  << ",\"satHpBypass\":" << (satelliteHpBypass.load(std::memory_order_relaxed) ? "true" : "false")
@@ -745,10 +761,14 @@ int main(int argc, char* argv[]) {
                  << ",\"masterGainDb\":" << masterGainDb.load(std::memory_order_relaxed)
                  << ",\"aux1Muted\":" << (aux1Muted.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"aux2Muted\":" << (aux2Muted.load(std::memory_order_relaxed) ? "true" : "false")
+                 << ",\"masterRate\":" << static_cast<uint32_t>(sampleRate)
                  << ",\"aux1SampleRate\":" << clientAux1.sampleRate()
                  << ",\"aux2SampleRate\":" << clientAux2.sampleRate()
                  << ",\"aux1Underruns\":" << clientAux1.underrunCount()
                  << ",\"aux2Underruns\":" << clientAux2.underrunCount()
+                 << ",\"aux1Starves\":" << aux1Starves.load(std::memory_order_relaxed)
+                 << ",\"aux2Starves\":" << aux2Starves.load(std::memory_order_relaxed)
+                 << ",\"ringOverruns\":" << ringOverruns.load(std::memory_order_relaxed)
                  << ",\"phaseInvert\":" << (phaseInvert.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"useTestTone\":" << (useTestTone.load(std::memory_order_relaxed) ? "true" : "false")
                  << ",\"routingMode\":" << static_cast<int>(routingMode.load(std::memory_order_relaxed))
@@ -761,6 +781,7 @@ int main(int argc, char* argv[]) {
                  << ",\"meterIn\":" << meterIn.peakDb()
                  << ",\"meterAux1\":" << meterAux1.peakDb()
                  << ",\"meterAux2\":" << meterAux2.peakDb()
+                 << mod.str()
                  << "}";
             res.contentType = "application/json";
             res.body = json.str();
@@ -921,10 +942,6 @@ int main(int argc, char* argv[]) {
                 phaseInvert.store(!phaseInvert.load());
             }
 
-            if (!parseParam("toggleWooferMute").empty()) {
-                aux2Muted.store(!aux2Muted.load());
-            }
-
             if (!parseParam("toggleTestTone").empty()) {
                 useTestTone.store(!useTestTone.load());
             }
@@ -946,6 +963,60 @@ int main(int argc, char* argv[]) {
                 float b = std::clamp(std::stof(cPunch), 0.0f, 18.0f);
                 bassBoostDb.store(b);
                 updateBassPunch();
+            }
+
+            // --- EQ / Dynamic Bass / Compressor / Convolver (field names shared with the Rust server) ---
+            // Parse everything first (std::sto* throws -> HttpServer answers 400 before anything is applied).
+            {
+                float bandVal[10] = {};
+                bool bandSet[10] = {};
+                for (int i = 0; i < 10; ++i) {
+                    const std::string s = parseParam("eqBand" + std::to_string(i));
+                    if (!s.empty()) { bandVal[i] = std::stof(s); bandSet[i] = true; }
+                }
+                const std::string cPreset = parseParam("eqPreset");
+                const std::string cDbFreq = parseParam("dynamicBassFreq");
+                const std::string cDbInt = parseParam("dynamicBassIntensity");
+                const std::string cThr = parseParam("compThreshold");
+                const std::string cRat = parseParam("compRatio");
+                const std::string cAtk = parseParam("compAttack");
+                const std::string cRel = parseParam("compRelease");
+                const std::string cMk = parseParam("compMakeup");
+                const std::string cProf = parseParam("convolverProfile");
+                const std::string cWet = parseParam("convolverWetDry");
+                const float dbFreq = cDbFreq.empty() ? 0.0f : std::stof(cDbFreq);
+                const float dbInt = cDbInt.empty() ? 0.0f : std::stof(cDbInt);
+                const float thr = cThr.empty() ? 0.0f : std::stof(cThr);
+                const float rat = cRat.empty() ? 0.0f : std::stof(cRat);
+                const float atk = cAtk.empty() ? 0.0f : std::stof(cAtk);
+                const float rel = cRel.empty() ? 0.0f : std::stof(cRel);
+                const float mk = cMk.empty() ? 0.0f : std::stof(cMk);
+                const int prof = cProf.empty() ? 0 : std::stoi(cProf);
+                const float wet = cWet.empty() ? 0.0f : std::stof(cWet);
+
+                std::lock_guard<std::mutex> lk(dspMutex);
+                if (!parseParam("toggleEq").empty()) modules.setEqEnabled(!modules.eqEnabled());
+                if (!cPreset.empty()) modules.loadEqPreset(cPreset);
+                for (size_t i = 0; i < 10; ++i) if (bandSet[i]) modules.setEqBandGain(i, bandVal[i]);
+
+                if (!parseParam("toggleDynamicBass").empty()) modules.setDynamicBassEnabled(!modules.dynamicBassEnabled());
+                if (!cDbFreq.empty() || !cDbInt.empty()) {
+                    modules.setDynamicBass(cDbFreq.empty() ? modules.dynamicBassFreq() : dbFreq,
+                                           cDbInt.empty() ? modules.dynamicBassIntensity() : dbInt);
+                }
+
+                if (!parseParam("toggleComp").empty()) modules.setCompressorEnabled(!modules.compressorEnabled());
+                if (!cThr.empty() || !cRat.empty() || !cAtk.empty() || !cRel.empty() || !cMk.empty()) {
+                    modules.setCompressor(cThr.empty() ? modules.compThreshold() : thr,
+                                          cRat.empty() ? modules.compRatio() : rat,
+                                          cAtk.empty() ? modules.compAttack() : atk,
+                                          cRel.empty() ? modules.compRelease() : rel,
+                                          cMk.empty() ? modules.compMakeup() : mk);
+                }
+
+                if (!parseParam("toggleConvolver").empty()) modules.setConvolverEnabled(!modules.convolverEnabled());
+                if (!cProf.empty()) modules.setConvolverProfile(prof);
+                if (!cWet.empty()) modules.setConvolverWetDry(wet);
             }
 
             if (!parseParam("reset").empty()) {
