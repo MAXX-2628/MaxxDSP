@@ -8,11 +8,15 @@
 namespace maxxdsp::tools {
 
 // What to remember as "the user's own default device" when the router starts. If Windows already points at
-// the virtual device and an earlier run left the real id behind, that earlier run died before restoring it.
+// the virtual device and an earlier run left the real id behind, that earlier run died before restoring it. If
+// nothing was left behind (Windows itself made a freshly installed virtual device the default), fall back to a
+// physical device (fallbackId) rather than remembering the virtual one, so closing the router never strands the PC
+// on a silent device.
 inline std::wstring chooseOriginalDefault(const std::wstring& currentDefaultId, const std::wstring& ingestId,
-                                          const std::wstring& savedId) {
-    if (!savedId.empty() && !ingestId.empty() && currentDefaultId == ingestId) return savedId;
-    return currentDefaultId;
+                                          const std::wstring& savedId, const std::wstring& fallbackId = L"") {
+    if (ingestId.empty() || currentDefaultId != ingestId) return currentDefaultId;
+    if (!savedId.empty()) return savedId;
+    return fallbackId.empty() ? currentDefaultId : fallbackId;
 }
 
 // The id is stored as UTF-8 in a one-line file (endpoint ids are ASCII-safe, so the narrowing is lossless).
@@ -39,6 +43,17 @@ inline std::wstring loadOriginalDefault(const std::filesystem::path& file) {
 inline void clearOriginalDefault(const std::filesystem::path& file) {
     std::error_code ec;
     std::filesystem::remove(file, ec);
+}
+
+// Puts the remembered default back through setFn(id) -> bool. The saved file is cleared only when Windows
+// accepted the change, so a refused restore (device unplugged, say) can be retried by the next run.
+// Nothing to restore counts as success.
+template <typename SetFn>
+bool restoreOriginalDefault(const std::filesystem::path& file, const std::wstring& id, SetFn setFn) {
+    if (id.empty()) return true;
+    if (!setFn(id)) return false;
+    clearOriginalDefault(file);
+    return true;
 }
 
 } // namespace maxxdsp::tools

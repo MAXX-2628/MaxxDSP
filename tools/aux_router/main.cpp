@@ -61,8 +61,9 @@ static std::filesystem::path g_defaultFile; // remembers the real default while 
 static BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
     (void)ctrlType;
     if (g_pEnumerator && !g_originalDefaultDeviceId.empty()) {
-        g_pEnumerator->setDefaultPlaybackEndpoint(g_originalDefaultDeviceId);
-        if (!g_defaultFile.empty()) tools::clearOriginalDefault(g_defaultFile);
+        tools::restoreOriginalDefault(g_defaultFile, g_originalDefaultDeviceId, [](const std::wstring& id) {
+            return g_pEnumerator->setDefaultPlaybackEndpoint(id);
+        });
     }
     return FALSE;
 }
@@ -90,12 +91,13 @@ int main(int argc, char* argv[]) {
             std::cout << "[OK] Nothing to restore\n";
             return 0;
         }
-        if (!enumerator.setDefaultPlaybackEndpoint(saved)) {
-            std::cerr << "[WARNING] Could not set the saved default device; it may have been unplugged.\n";
+        if (!tools::restoreOriginalDefault(g_defaultFile, saved, [&](const std::wstring& id) {
+                return enumerator.setDefaultPlaybackEndpoint(id);
+            })) {
+            std::cerr << "[WARNING] Could not set the saved default device; it may have been unplugged. It stays saved for the next try.\n";
         } else {
             std::cout << "[OK] Default restored\n";
         }
-        tools::clearOriginalDefault(g_defaultFile);
         return 0;
     }
 
@@ -108,9 +110,15 @@ int main(int argc, char* argv[]) {
     const size_t ingestDeviceIdx = tools::findIngestIndex(deviceNames);
     const bool driverFound = ingestDeviceIdx != SIZE_MAX && tools::isDriverName(allDevices[ingestDeviceIdx].friendlyName);
     // If a crashed run left Windows pointing at the virtual device, the real default is the one it saved.
+    // With nothing saved (Windows made the new device the default itself), use the first physical output instead.
+    std::wstring physicalFallbackId;
+    for (size_t i = 0; i < allDevices.size() && physicalFallbackId.empty(); ++i) {
+        if (i != ingestDeviceIdx && allDevices[i].friendlyName.find(L"Steam Streaming") == std::wstring::npos)
+            physicalFallbackId = allDevices[i].id;
+    }
     g_originalDefaultDeviceId = tools::chooseOriginalDefault(
         defaultDev.id, ingestDeviceIdx != SIZE_MAX ? allDevices[ingestDeviceIdx].id : std::wstring(),
-        tools::loadOriginalDefault(g_defaultFile));
+        tools::loadOriginalDefault(g_defaultFile), physicalFallbackId);
 
     if (ingestDeviceIdx == SIZE_MAX) {
         std::cerr << "[WARNING] MaxxDSP Audio Device endpoint not detected!\n";
@@ -1208,9 +1216,12 @@ int main(int argc, char* argv[]) {
     // Restore Windows original default audio device
     if (!g_originalDefaultDeviceId.empty()) {
         std::cout << "Restoring Windows default audio endpoint...\n";
-        enumerator.setDefaultPlaybackEndpoint(g_originalDefaultDeviceId);
-        tools::clearOriginalDefault(g_defaultFile);
-        std::cout << "[OK] Windows default audio endpoint restored.\n";
+        if (tools::restoreOriginalDefault(g_defaultFile, g_originalDefaultDeviceId, [&](const std::wstring& id) {
+                return enumerator.setDefaultPlaybackEndpoint(id);
+            }))
+            std::cout << "[OK] Windows default audio endpoint restored.\n";
+        else
+            std::cout << "[WARNING] Could not restore the Windows default audio endpoint; it stays saved for the next run.\n";
     }
 
     std::cout << "[OK] MaxxDSP stopped cleanly.\n";

@@ -5,7 +5,8 @@
 ; The installer is written to installer\Output\MaxxDSP-Setup-<version>.exe.
 ;
 ; Installs the router. Add /DDriverDir="<folder with the signed driver package>" to also offer the
-; virtual audio device (a "Virtual audio device" task, installed elevated). Without the driver the
+; virtual audio device (a "Virtual audio device" task, installed elevated). The task appears only when the
+; installer runs for all users (administrator); a per-user install never offers it. Without the driver the
 ; router captures from the Windows default device instead.
 
 #ifndef SourceExe
@@ -40,16 +41,18 @@ CloseApplications=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 #ifdef DriverDir
-Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights)"; GroupDescription: "Virtual audio device:"
+Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights)"; GroupDescription: "Virtual audio device:"; Check: IsAdminInstallMode
 #endif
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef DriverDir
-Source: "{#DriverDir}\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
-Source: "{#DevInstExe}"; DestDir: "{app}\driver"; Flags: ignoreversion
-Source: "..\tools\scripts\install_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
-Source: "..\tools\scripts\uninstall_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion
+; Only for an all-users (administrator) install: these files are later run elevated, so they must live in a
+; folder a standard user cannot write to (Program Files), never in a per-user folder.
+Source: "{#DriverDir}\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs; Check: IsAdminInstallMode
+Source: "{#DevInstExe}"; DestDir: "{app}\driver"; Flags: ignoreversion; Check: IsAdminInstallMode
+Source: "..\tools\scripts\install_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion; Check: IsAdminInstallMode
+Source: "..\tools\scripts\uninstall_driver.ps1"; DestDir: "{app}\driver"; Flags: ignoreversion; Check: IsAdminInstallMode
 #endif
 
 [Icons]
