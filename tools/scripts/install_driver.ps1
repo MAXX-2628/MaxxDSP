@@ -16,6 +16,14 @@ param(
     [string]$TrustCert = "$PSScriptRoot\maxxdsp_signing.cer"
 )
 
+# The installer starts the 32-bit PowerShell, which cannot see bcdedit or Confirm-SecureBootUEFI: run again as 64-bit.
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
+    foreach ($k in $PSBoundParameters.Keys) { $relaunch += "-$k"; $relaunch += [string]$PSBoundParameters[$k] }
+    & "$env:windir\sysnative\WindowsPowerShell\v1.0\powershell.exe" @relaunch
+    exit $LASTEXITCODE
+}
+
 $HardwareId = 'ROOT\MaxxDSPAudio'
 
 function Fail([string]$reason) {

@@ -11,6 +11,14 @@ param(
     [string]$DevInst = "$PSScriptRoot\maxxdsp_devinst.exe"
 )
 
+# The installer starts the 32-bit PowerShell, which cannot see bcdedit: run again as 64-bit.
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
+    foreach ($k in $PSBoundParameters.Keys) { $relaunch += "-$k"; $relaunch += [string]$PSBoundParameters[$k] }
+    & "$env:windir\sysnative\WindowsPowerShell\v1.0\powershell.exe" @relaunch
+    exit $LASTEXITCODE
+}
+
 $HardwareId = 'ROOT\MaxxDSPAudio'
 $failed = $false
 

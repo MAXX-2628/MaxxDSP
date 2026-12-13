@@ -50,3 +50,16 @@ a replacement: Windows loads such a driver only in *test-signing mode*.
 Costs to tell users: a "Test Mode" mark on the desktop, a restart, Secure Boot must be off, and some anti-cheat and
 banking software refuses to run in test mode. Tested end to end on Windows 10 22H2 (Secure Boot off): install with
 test-signing off exits 3010, the device works after the restart, uninstall restores everything. Windows 11 untested.
+
+### Building the installer with the driver
+
+```
+# 1. Build + test-sign the driver (on the test PC: src\driver\build_driver.cmd), copy maxxdsp_vad.{sys,inf,cat} into one folder
+# 2. Sign it with your key (adds maxxdsp_signing.cer to that folder)
+powershell -File tools\scripts\sign_driver.ps1 -Package <folder>
+# 3. Build the installer
+ISCC.exe /DSourceExe=<build>\maxxdsp_aux_router.exe /DDevInstExe=<build>\maxxdsp_devinst.exe /DDriverDir=<folder> installer\MaxxDSP.iss
+```
+
+The installer's driver option works for an all-users (administrator) install only. Both driver scripts re-start themselves
+as 64-bit PowerShell because the installer launches the 32-bit one, which cannot see `bcdedit`.
