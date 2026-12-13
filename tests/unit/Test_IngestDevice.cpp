@@ -25,3 +25,23 @@ TEST(IngestDevice, MatchIsCaseInsensitive) {
     EXPECT_TRUE(isDriverName(L"MAXXDSP AUDIO DEVICE (2)"));
     EXPECT_FALSE(isDriverName(L"Steam Streaming Speakers"));
 }
+
+// With no virtual device the router captures the Windows default device. Playing back into that same device
+// re-captures its own output: a growing low-frequency rumble.
+TEST(IngestDevice, OutputOnTheCapturedDefaultDeviceFeedsBack) {
+    EXPECT_TRUE(wouldFeedBack(false, L"realtek", L"realtek", L"realtek"));
+    EXPECT_TRUE(wouldFeedBack(false, L"realtek", L"usb", L"realtek"));
+    EXPECT_TRUE(wouldFeedBack(false, L"realtek", L"realtek", L"usb"));
+}
+
+TEST(IngestDevice, OutputsAwayFromTheCapturedDeviceAreSafe) {
+    EXPECT_FALSE(wouldFeedBack(false, L"realtek", L"usb", L"hdmi"));
+}
+
+TEST(IngestDevice, ADedicatedIngestDeviceNeverFeedsBack) {
+    EXPECT_FALSE(wouldFeedBack(true, L"realtek", L"realtek", L"realtek"));
+}
+
+TEST(IngestDevice, NoKnownDefaultIsNotAFeedbackLoop) {
+    EXPECT_FALSE(wouldFeedBack(false, L"", L"realtek", L"realtek"));
+}

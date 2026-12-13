@@ -32,4 +32,12 @@ inline size_t findIngestIndex(const std::vector<std::wstring>& friendlyNames) {
     return steam;
 }
 
+// Without a dedicated ingest device the router captures the Windows default device. If either output is that same
+// device it plays back what it just captured: a feedback loop that builds into a low-frequency rumble.
+inline bool wouldFeedBack(bool haveDedicatedIngest, const std::wstring& capturedDefaultId,
+                          const std::wstring& aux1Id, const std::wstring& aux2Id) {
+    if (haveDedicatedIngest || capturedDefaultId.empty()) return false;
+    return aux1Id == capturedDefaultId || aux2Id == capturedDefaultId;
+}
+
 } // namespace maxxdsp::tools

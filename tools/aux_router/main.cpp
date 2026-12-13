@@ -285,6 +285,22 @@ int main(int argc, char* argv[]) {
     size_t aux1RawIdx = physicalIndices[chosenAux1 - 1];
     size_t aux2RawIdx = physicalIndices[chosenAux2 - 1];
 
+    // No virtual input device: the router captures the Windows default device, so an output on that same device would
+    // re-capture its own sound and build into a rumble. Refuse before any audio starts.
+    // (--ui-smoke is a short developer check of the window, so it is let through.)
+    if (!uiSmoke && tools::wouldFeedBack(ingestDeviceIdx != SIZE_MAX, defaultDev.id, allDevices[aux1RawIdx].id, allDevices[aux2RawIdx].id)) {
+        std::cerr << "[ERROR] An output is the same device MaxxDSP is capturing (" << wideToUtf8(defaultDev.friendlyName) << ").\n"
+                  << "        That feeds the sound back into itself and rumbles. Install the MaxxDSP virtual audio device,\n"
+                  << "        or pick outputs other than the Windows default device (--aux1 N --aux2 N).\n";
+        if (!noGui) {
+            MessageBoxW(nullptr,
+                L"MaxxDSP would play the sound back into the device it is listening to, which makes a loud rumble.\n\n"
+                L"Install the MaxxDSP virtual audio device (from the installer), or choose outputs other than the "
+                L"Windows default device.", L"MaxxDSP", MB_OK | MB_ICONWARNING);
+        }
+        return 1;
+    }
+
     // Initialize Capture Client on MaxxDSP Audio Device (or default if not found)
     device::WasapiCaptureClient capture;
     std::wstring captureDeviceId = (ingestDeviceIdx != SIZE_MAX) ? allDevices[ingestDeviceIdx].id : L"";
@@ -858,8 +874,12 @@ int main(int argc, char* argv[]) {
         if (reconfigRequested.load(std::memory_order_relaxed)) {
             int newA1 = targetAux1.load();
             int newA2 = targetAux2.load();
-            if (newA1 >= 1 && newA1 <= static_cast<int>(physicalIndices.size()) &&
-                newA2 >= 1 && newA2 <= static_cast<int>(physicalIndices.size())) {
+            const bool inRange = newA1 >= 1 && newA1 <= static_cast<int>(physicalIndices.size()) &&
+                                 newA2 >= 1 && newA2 <= static_cast<int>(physicalIndices.size());
+            if (inRange && tools::wouldFeedBack(ingestDeviceIdx != SIZE_MAX, defaultDev.id,
+                                                allDevices[physicalIndices[newA1 - 1]].id, allDevices[physicalIndices[newA2 - 1]].id)) {
+                statusMsg = "Refused: that output is the device being captured (feedback)";
+            } else if (inRange) {
                 clientAux1.stop();
                 clientAux2.stop();
 
