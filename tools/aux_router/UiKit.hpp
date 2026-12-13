@@ -8,10 +8,13 @@
 
 namespace maxxdsp::tools::ui {
 
-constexpr COLORREF kBg = RGB(14, 16, 21), kCard = RGB(28, 32, 41), kRaised = RGB(38, 43, 56), kLine = RGB(46, 52, 66),
-                   kTrack = RGB(52, 58, 74), kText = RGB(232, 235, 242), kMuted = RGB(139, 148, 167),
-                   kCyan = RGB(34, 211, 238), kViolet = RGB(167, 139, 250), kPink = RGB(244, 114, 182),
-                   kGreen = RGB(61, 220, 132), kAmber = RGB(234, 179, 8), kRed = RGB(239, 68, 68);
+// Three colours, the ones of the logo: warm ink, paper and vermilion. Paper stands for AUX 1 and for every neutral
+// control, vermilion for AUX 2 (the woofer), the way the two halves of the logo's M do. Everything is flat.
+// Green and amber are only for status (driver found, meter getting hot); both are muted so they stay out of the way.
+constexpr COLORREF kBg = RGB(21, 23, 26), kCard = RGB(30, 32, 36), kRaised = RGB(41, 44, 49), kLine = RGB(55, 58, 64),
+                   kTrack = RGB(60, 63, 70), kText = RGB(236, 231, 219), kMuted = RGB(152, 149, 140),
+                   kPaper = kText, kPaperDim = RGB(170, 166, 156), kVermilion = RGB(228, 87, 46),
+                   kGreen = RGB(116, 176, 132), kAmber = RGB(216, 165, 62);
 
 inline int g_dpi = 96;   // the window's DPI, set by applyDpi
 inline int S(int v) { return static_cast<int>(std::lround(static_cast<double>(v) * g_dpi / 96.0)); }
@@ -101,16 +104,16 @@ inline void paintToggle(HWND h, HDC dc) {
     const Gdiplus::REAL tw = static_cast<Gdiplus::REAL>(S(32)), th = static_cast<Gdiplus::REAL>(S(18));
     const Gdiplus::RectF track(static_cast<Gdiplus::REAL>(S(2)), (static_cast<Gdiplus::REAL>(m.h) - th) / 2.0f, tw, th);
     if (st->on) {
-        Gdiplus::LinearGradientBrush br(track, col(kCyan, enabled ? 255 : 110), col(kViolet, enabled ? 255 : 110), Gdiplus::LinearGradientModeHorizontal);
+        Gdiplus::SolidBrush br(col(kPaper, enabled ? 255 : 110));
         fillRound(g, track, th / 2.0f, br);
     } else {
         Gdiplus::SolidBrush br(col(kTrack));
         fillRound(g, track, th / 2.0f, br);
     }
-    if (st->focus) strokeRound(g, Gdiplus::RectF(track.X - 2, track.Y - 2, track.Width + 4, track.Height + 4), th / 2.0f + 2, kCyan, 1.5f, 200);
+    if (st->focus) strokeRound(g, Gdiplus::RectF(track.X - 2, track.Y - 2, track.Width + 4, track.Height + 4), th / 2.0f + 2, kPaper, 1.5f, 200);
     const Gdiplus::REAL d = th - static_cast<Gdiplus::REAL>(S(6));
     const Gdiplus::REAL kx = st->on ? track.X + tw - d - static_cast<Gdiplus::REAL>(S(3)) : track.X + static_cast<Gdiplus::REAL>(S(3));
-    Gdiplus::SolidBrush knob(col(st->on ? RGB(255, 255, 255) : RGB(176, 182, 196)));
+    Gdiplus::SolidBrush knob(col(st->on ? kBg : RGB(150, 147, 138)));   // ink on the paper track, grey on the dark one
     g.FillEllipse(&knob, kx, track.Y + static_cast<Gdiplus::REAL>(S(3)), d, d);
     wchar_t txt[160] = {};
     GetWindowTextW(h, txt, 160);
@@ -172,15 +175,14 @@ inline void paintTabs(HWND h, HDC dc) {
     const Gdiplus::RectF box(0.5f, 0.5f, n * pw + 2 * pad, static_cast<Gdiplus::REAL>(m.h) - 1.0f);
     Gdiplus::SolidBrush bg(col(kCard));
     fillRound(g, box, box.Height / 2.0f, bg);
-    strokeRound(g, box, box.Height / 2.0f, st->focus ? kCyan : kLine, 1.0f, st->focus ? 200 : 255);
+    strokeRound(g, box, box.Height / 2.0f, st->focus ? kPaper : kLine, 1.0f, st->focus ? 200 : 255);
     for (int i = 0; i < static_cast<int>(st->names.size()); ++i) {
         const Gdiplus::RectF pill(pad + static_cast<Gdiplus::REAL>(i) * pw + 1, pad + 1, pw - 2, box.Height - 2 * pad - 1);
         const bool sel = i == st->sel;
         if (sel) {
             Gdiplus::SolidBrush b(col(kRaised));
             fillRound(g, pill, pill.Height / 2.0f, b);
-            Gdiplus::LinearGradientBrush bar(Gdiplus::RectF(pill.X + pill.Width * 0.3f, pill.Y + pill.Height - 3, pill.Width * 0.4f, 2.0f),
-                                             col(kCyan), col(kViolet), Gdiplus::LinearGradientModeHorizontal);
+            Gdiplus::SolidBrush bar(col(kPaper));
             g.FillRectangle(&bar, pill.X + pill.Width * 0.3f, pill.Y + pill.Height - 4, pill.Width * 0.4f, 2.0f);
         }
         drawText(g, st->names[static_cast<size_t>(i)], pill, mkFont(S(13), sel), sel || i == st->hot ? kText : kMuted, Gdiplus::StringAlignmentCenter);
@@ -280,17 +282,18 @@ inline void paintSlider(HWND tb, HDC dc, COLORREF c1, COLORREF c2, bool bipolar)
     if (bipolar) { f0 = std::min(pos, mid); f1 = std::max(pos, mid); }
     if (f1 - f0 > 0.5f) {
         const RectF fill = rect(f0, f1), whole = rect(a0, a1);
-        LinearGradientBrush br(whole, col(c1, on ? 255 : 90), col(c2, on ? 255 : 90), vert ? LinearGradientModeVertical : LinearGradientModeHorizontal);
+        (void)whole; (void)c2;   // flat: one accent per slider
+        SolidBrush br(col(c1, on ? 255 : 90));
         fillRound(g, fill, thick / 2, br);
     }
     const REAL d = static_cast<REAL>(S(14));
     const RectF knob(vert ? cross - d / 2 : pos - d / 2, vert ? pos - d / 2 : cross - d / 2, d, d);
-    SolidBrush halo(col(RGB(255, 255, 255), on ? 36 : 0));
+    SolidBrush halo(col(kPaper, on ? 30 : 0));
     g.FillEllipse(&halo, knob.X - 3, knob.Y - 3, d + 6, d + 6);
-    SolidBrush kb(col(on ? RGB(255, 255, 255) : RGB(120, 126, 140)));
+    SolidBrush kb(col(on ? kPaper : RGB(120, 118, 112)));
     g.FillEllipse(&kb, knob);
     if (GetFocus() == tb) {
-        Pen ring(col(kCyan, 190), 1.5f);
+        Pen ring(col(kPaper, 190), 1.5f);
         g.DrawEllipse(&ring, knob.X - 2.5f, knob.Y - 2.5f, d + 5, d + 5);
     }
     m.blit();

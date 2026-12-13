@@ -939,12 +939,9 @@ private:
         fillRound(g, bar, P(3), back);
         const float f = isGr ? std::clamp(-db / 18.0f, 0.0f, 1.0f) : meterFraction(db);
         if (f > 0.0f) {
-            LinearGradientBrush br(bar, col(isGr ? kViolet : kGreen), col(isGr ? kPink : kRed), LinearGradientModeHorizontal);
-            if (!isGr) {
-                const Color cs[4] = {col(kGreen), col(kGreen), col(kAmber), col(kRed)};
-                const REAL ps[4] = {0.0f, 0.62f, 0.85f, 1.0f};
-                br.SetInterpolationColors(cs, ps, 4);
-            }
+            // Flat: paper while it is comfortable, amber when it gets hot, vermilion at the clip. Gain reduction is vermilion.
+            const COLORREF c = isGr ? kVermilion : (f > 0.92f ? kVermilion : (f > 0.72f ? kAmber : kPaper));
+            SolidBrush br(col(c));
             fillRound(g, RectF(bar.X, bar.Y, std::max(bar.Height, bar.Width * f), bar.Height), P(3), br);
         }
         wchar_t buf[24];
@@ -968,9 +965,9 @@ private:
         sf.SetLineAlignment(StringAlignmentCenter);
         const RectF lr(P(kMargin), 0, P(140), P(kHeaderH));
         const REAL maxxW = textWidth(g, L"MAXX", logo);
-        LinearGradientBrush lg(RectF(lr.X, lr.Y, maxxW + 1, lr.Height), col(kCyan), col(kViolet), LinearGradientModeHorizontal);
+        SolidBrush lg(col(kPaper));
         g.DrawString(L"MAXX", -1, &logo, lr, &sf, &lg);
-        drawText(g, L"DSP", RectF(lr.X + maxxW, lr.Y, P(80), lr.Height), logo, kText);
+        drawText(g, L"DSP", RectF(lr.X + maxxW, lr.Y, P(80), lr.Height), logo, kVermilion);
 
         // meters
         const REAL my = P(kHeaderH) / 2.0f;
@@ -1006,7 +1003,7 @@ private:
         const REAL x0 = card.X + P(12), cw = card.Width - P(24);
         const REAL y0 = card.Y + P(26), y1 = card.Y + card.Height - P(20), chartH = y1 - y0;
         // faint grid
-        Pen grid(col(RGB(255, 255, 255), 14), 1.0f);
+        Pen grid(col(kPaper, 14), 1.0f);
         for (int i = 0; i <= 4; ++i) g.DrawLine(&grid, x0, y0 + chartH * static_cast<REAL>(i) / 4.0f, x0 + cw, y0 + chartH * static_cast<REAL>(i) / 4.0f);
 
         const REAL xc = x0 + cw * bandPosition(snapshotValue(last_, Ctl::Crossover));
@@ -1021,8 +1018,7 @@ private:
             const REAL h = std::max(lv[i] > 0.0f ? P(2) : 0.0f, lv[i] * chartH);
             if (h > 0.0f) {
                 const RectF bar(bx + P(1), y1 - h, bw - P(2), h);
-                LinearGradientBrush br(RectF(bar.X, y1 - chartH, bar.Width, chartH + 1), woofer ? col(kPink) : col(kViolet),
-                                       woofer ? col(RGB(124, 58, 237)) : col(RGB(8, 145, 178)), LinearGradientModeVertical);
+                SolidBrush br(col(woofer ? kVermilion : kPaperDim));
                 fillRound(g, bar, P(2), br);
             }
             if (pk[i] > 0.03f) {
@@ -1033,7 +1029,7 @@ private:
         if (loud < 0.01f) drawText(g, L"Waiting for audio…", RectF(x0, y0, cw, chartH), mkFont(px(12)), kMuted, StringAlignmentCenter);
 
         // crossover marker
-        Pen dash(col(RGB(255, 255, 255), 120), 1.0f);
+        Pen dash(col(kPaper, 120), 1.0f);
         dash.SetDashStyle(DashStyleDash);
         g.DrawLine(&dash, xc, y0 - P(4), xc, y1);
         wchar_t tag[24];
@@ -1046,8 +1042,8 @@ private:
         drawText(g, tag, tr, tf, kText, StringAlignmentCenter);
         // zone names, and frequency marks along the bottom
         const Font zf = mkFont(px(10), true);
-        if (xc - x0 > P(210)) drawText(g, L"WOOFER · AUX 2", RectF(x0, card.Y + P(5), P(160), P(17)), zf, kPink);
-        drawText(g, L"SATELLITES · AUX 1", RectF(x0 + cw - P(170), card.Y + P(5), P(170), P(17)), zf, kCyan, StringAlignmentFar);
+        if (xc - x0 > P(210)) drawText(g, L"WOOFER · AUX 2", RectF(x0, card.Y + P(5), P(160), P(17)), zf, kVermilion);
+        drawText(g, L"SATELLITES · AUX 1", RectF(x0 + cw - P(170), card.Y + P(5), P(170), P(17)), zf, kPaper, StringAlignmentFar);
         const struct { float hz; const wchar_t* t; } marks[] = {{50, L"50"}, {100, L"100"}, {200, L"200"}, {500, L"500"}, {1000, L"1k"},
                                                                 {2000, L"2k"}, {5000, L"5k"}, {10000, L"10k"}};
         for (const auto& mk : marks)
@@ -1063,7 +1059,7 @@ private:
         fillRound(g, r, P(10), fill);
         strokeRound(g, r, P(10), kLine);
         const RectF mk(r.X + P(12), r.Y + P(11), P(8), P(8));
-        LinearGradientBrush mb(mk, c.violet ? col(kPink) : col(kCyan), col(kViolet), LinearGradientModeForwardDiagonal);
+        SolidBrush mb(col(c.violet ? kVermilion : kPaper));
         fillRound(g, mk, P(2), mb);
         std::wstring t = c.title;
         std::transform(t.begin(), t.end(), t.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towupper(ch)); });
@@ -1102,7 +1098,7 @@ private:
         const RectF r(0.5f, 0.5f, static_cast<REAL>(w) - 1.0f, static_cast<REAL>(h) - 1.0f);
         const REAL rad = step ? P(6) : r.Height / 2.0f;
         if (active) {
-            LinearGradientBrush br(r, col(kCyan), col(kViolet), LinearGradientModeHorizontal);
+            SolidBrush br(col(kPaper));
             fillRound(g, r, rad, br);
         } else {
             SolidBrush br(col(pressed ? kLine : (hot && !off ? kTrack : kRaised)));
@@ -1110,7 +1106,7 @@ private:
             strokeRound(g, r, rad, hot && !off ? kMuted : kLine);
         }
         if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
-            strokeRound(g, RectF(r.X + 1.5f, r.Y + 1.5f, r.Width - 3, r.Height - 3), rad, kCyan, 1.5f, 220);
+            strokeRound(g, RectF(r.X + 1.5f, r.Y + 1.5f, r.Width - 3, r.Height - 3), rad, active ? kBg : kPaper, 1.5f, 220);
         wchar_t txt[80] = {};
         GetWindowTextW(di->hwndItem, txt, 80);
         const Font sym(L"Segoe UI Symbol", static_cast<REAL>(px(13)), FontStyleRegular, UnitPixel), plain = mkFont(px(13), active);
@@ -1134,7 +1130,7 @@ private:
         if (now) InvalidateRect(now, nullptr, FALSE);
     }
 
-    // Slider colours: the woofer's controls are violet-pink, the rest cyan-violet; symmetric ranges fill from the middle.
+    // Slider colours: the woofer's controls are vermilion, the rest paper; symmetric ranges fill from the middle.
     LRESULT drawSlider(NMCUSTOMDRAW* cd) {
         const int id = GetDlgCtrlID(cd->hdr.hwndFrom) - kSliderBase;
         if (id < 0 || id >= static_cast<int>(Ctl::Count)) return CDRF_DODEFAULT;
@@ -1143,7 +1139,7 @@ private:
         const bool wf = c == Ctl::Crossover || c == Ctl::WooferKneeQ || c == Ctl::WooferEqGain || c == Ctl::WooferEqFreq || c == Ctl::WooferEqQ ||
                         c == Ctl::WooferGain || c == Ctl::BassBoost || c == Ctl::AntiRumbleFreq || c == Ctl::DynBassFreq || c == Ctl::DynBassIntensity;
         const Spec& s = spec(c);
-        paintSlider(cd->hdr.hwndFrom, cd->hdc, wf ? kViolet : kCyan, wf ? kPink : kViolet, s.min == -s.max);
+        paintSlider(cd->hdr.hwndFrom, cd->hdc, wf ? kVermilion : kPaper, wf ? kVermilion : kPaper, s.min == -s.max);
         return CDRF_SKIPDEFAULT;
     }
 
