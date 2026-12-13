@@ -299,4 +299,22 @@ inline void paintSlider(HWND tb, HDC dc, COLORREF c1, COLORREF c2, bool bipolar)
     m.blit();
 }
 
+// A trackbar repaints only its thumb rectangle when the thumb moves, but the knob, its halo and the focus ring are drawn
+// wider than that, so the old ones stayed on screen as traces. Repaint the whole control after anything that can move
+// the thumb or change how it looks.
+inline LRESULT CALLBACK sliderSubProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const LRESULT r = DefSubclassProc(h, m, w, l);
+    switch (m) {
+        case TBM_SETPOS: case WM_SETFOCUS: case WM_KILLFOCUS: case WM_ENABLE: case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+        case WM_KEYDOWN: case WM_KEYUP: case WM_MOUSEWHEEL: case WM_CAPTURECHANGED:
+            InvalidateRect(h, nullptr, FALSE);
+            break;
+        case WM_MOUSEMOVE:
+            if (w & MK_LBUTTON) InvalidateRect(h, nullptr, FALSE);   // dragging
+            break;
+        default: break;
+    }
+    return r;
+}
+
 } // namespace maxxdsp::tools::ui

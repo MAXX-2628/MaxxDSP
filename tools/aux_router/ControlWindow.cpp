@@ -174,6 +174,7 @@ private:
         addLabel(page, name ? std::wstring(name) : widen(s.label), x, y, labelW);
         HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + labelW + kGap, y,
                        sliderW, 24, kSliderBase + static_cast<int>(c));
+        SetWindowSubclass(tb, sliderSubProc, 1, 0);
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
         addStepButtons(page, c, x + labelW + 2 * kGap + sliderW, y, kBtnW, kGap);
@@ -238,6 +239,7 @@ private:
         HWND val = make(page, L"STATIC", L"", SS_CENTER, x, y, 58, 20, -1);
         HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_VERT | TBS_NOTICKS | WS_TABSTOP, x + 12, y + 22, 34, h - 48,
                        kSliderBase + static_cast<int>(c));
+        SetWindowSubclass(tb, sliderSubProc, 1, 0);
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
         make(page, L"STATIC", widen(s.label).c_str(), SS_CENTER, x, y + h - 22, 58, 20, -1);
@@ -642,6 +644,29 @@ private:
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
         }
     }
+    // Pixels of a control as they are on screen now, against a fresh paint of it; returns how many differ.
+    static int sliderPixelsDiffer(HWND tb) {
+        RECT rc;
+        GetClientRect(tb, &rc);
+        HDC dc = GetDC(tb);
+        auto grab = [&](bool fresh) {
+            MemDc m(dc, rc.right, rc.bottom);
+            if (fresh) SendMessageW(tb, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(m.dc), PRF_CLIENT | PRF_ERASEBKGND);
+            else BitBlt(m.dc, 0, 0, m.w, m.h, dc, 0, 0, SRCCOPY);
+            BITMAPINFO bi{};
+            bi.bmiHeader = {sizeof bi.bmiHeader, m.w, -m.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            std::vector<uint32_t> px(static_cast<size_t>(m.w) * static_cast<size_t>(m.h));
+            SelectObject(m.dc, m.old);   // GetDIBits needs the bitmap deselected
+            GetDIBits(m.dc, m.bmp, 0, static_cast<UINT>(m.h), px.data(), &bi, DIB_RGB_COLORS);
+            SelectObject(m.dc, m.bmp);
+            return px;
+        };
+        const auto shown = grab(false), fresh = grab(true);
+        ReleaseDC(tb, dc);
+        int n = 0;
+        for (size_t i = 0; i < shown.size(); ++i) n += (shown[i] & 0xFFFFFF) != (fresh[i] & 0xFFFFFF);
+        return n;
+    }
     void smokeSetSlider(Ctl c, int pos) {
         HWND tb = findControl(c);
         if (!tb) return;
@@ -761,6 +786,19 @@ private:
             SendMessageW(cb, BM_CLICK, 0, 0);
             expect(snapshotToggle(snap(), t) == before, "checkbox " + std::to_string(i) + " did not flip back");
             touch(Binding::Check, i);
+        }
+        // 2a. moving a slider must not leave anything of the old knob behind (the knob and its halo are wider than the
+        // thumb rectangle Windows repaints, which used to leave traces): what is on screen equals a fresh paint.
+        for (Ctl c : {Ctl::Aux1Gain, Ctl::WooferGain}) {
+            HWND tb = findControl(c);
+            if (!tb) continue;
+            smokeSetSlider(c, sliderMax(c) / 5);
+            pump(80);
+            smokeSetSlider(c, sliderMax(c) * 3 / 4);
+            pump(80);
+            smokeSetSlider(c, sliderMax(c) / 3);
+            pump(80);
+            expect(sliderPixelsDiffer(tb) == 0, std::string("slider ") + spec(c).label + " left traces of its old knob on screen");
         }
         // 2b. every slider's -, + and reset buttons
         for (int i = 0; i < static_cast<int>(Ctl::Count); ++i) {
