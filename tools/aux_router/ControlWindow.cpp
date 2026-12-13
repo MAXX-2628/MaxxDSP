@@ -24,12 +24,17 @@ constexpr wchar_t kPageClass[] = L"MaxxDspControlPage";
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 50;
 constexpr UINT kSmokeMsg = WM_APP + 1;
-constexpr int kClientW = 900;   // client area at 100% scale
-constexpr int kClientH = 640;
-constexpr int kHeaderH = 64;
+// Layout (client area at 100% scale): a header with the meters, an always-visible strip panel on the left
+// (AUX 1, AUX 2, Master) and four tabs on the right.
+constexpr int kClientW = 960;
+constexpr int kClientH = 580;
+constexpr int kHeaderH = 56;
+constexpr int kBodyTop = 60;
 constexpr int kMargin = 12;
-constexpr int kTabCount = 5;
-const wchar_t* const kTabNames[kTabCount] = {L"Routing", L"EQ", L"Dynamic Bass", L"Compressor", L"Convolver"};
+constexpr int kSideW = 296;
+constexpr int kTabX = kMargin + kSideW + kMargin;
+constexpr int kTabCount = 4;
+const wchar_t* const kTabNames[kTabCount] = {L"Routing", L"Woofer", L"EQ", L"Effects"};
 
 struct EqPreset { const wchar_t* name; const char* id; };
 constexpr EqPreset kEqPresets[] = {{L"Flat", "flat"}, {L"Studio Master", "master"}, {L"Bass Punch", "bass"},
@@ -96,6 +101,7 @@ private:
     };
     struct Binding { enum Kind { Slider, Check, Combo } kind; int id; HWND h; HWND label; };
     std::vector<Binding> bindings_;
+    std::vector<HWND> side_;   // the strip panel's controls (children of the main window)
     HWND draggingSlider_ = nullptr;
     inline static HBRUSH pageBrush_ = nullptr; // the visual-style colour of a tab body, so pages blend in
 
@@ -122,20 +128,27 @@ private:
         HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), parent,
                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        if (parent == hwnd_) side_.push_back(c);   // controls on the main window itself are rebuilt with the layout
         return c;
     }
     void addLabel(HWND page, const std::wstring& text, int x, int y, int w) {
         make(page, L"STATIC", text.c_str(), SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, -1);
     }
-    // Label + trackbar + value text for one numeric control; the range comes from ControlSpec.
-    void addSlider(HWND page, Ctl c, int x, int y, int w) {
+    // A titled frame; create it before the controls that sit inside it.
+    void addGroup(HWND page, const wchar_t* title, int x, int y, int w, int h) {
+        make(page, L"BUTTON", title, BS_GROUPBOX | WS_CLIPSIBLINGS, x, y, w, h, -1);
+    }
+    // Label + trackbar + value text for one numeric control; the range comes from ControlSpec. `name` replaces the
+    // spec's label (the strips use short ones); the value text takes the right-hand 64 px.
+    void addSlider(HWND page, Ctl c, int x, int y, int w, int labelW = 116, const wchar_t* name = nullptr) {
         const Spec& s = spec(c);
-        addLabel(page, widen(s.label), x, y, 116);
-        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + 118, y, w - 118 - 76, 24,
-                       kSliderBase + static_cast<int>(c));
+        constexpr int kValueW = 64;
+        addLabel(page, name ? std::wstring(name) : widen(s.label), x, y, labelW);
+        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + labelW + 2, y,
+                       w - labelW - 4 - kValueW, 24, kSliderBase + static_cast<int>(c));   // 2 px gaps survive DPI rounding
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
-        HWND val = make(page, L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE, x + w - 72, y, 72, 22, -1);
+        HWND val = make(page, L"STATIC", L"", SS_RIGHT | SS_CENTERIMAGE, x + w - kValueW, y, kValueW, 22, -1);
         bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
     }
     void addCheck(HWND page, Toggle t, const wchar_t* text, int x, int y, int w) {
@@ -160,12 +173,12 @@ private:
     // A tall trackbar with its value above and its name below (EQ bands).
     void addVerticalSlider(HWND page, Ctl c, int x, int y, int h) {
         const Spec& s = spec(c);
-        HWND val = make(page, L"STATIC", L"", SS_CENTER, x, y, 62, 20, -1);
-        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_VERT | TBS_NOTICKS | WS_TABSTOP, x + 14, y + 22, 34, h - 48,
+        HWND val = make(page, L"STATIC", L"", SS_CENTER, x, y, 58, 20, -1);
+        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_VERT | TBS_NOTICKS | WS_TABSTOP, x + 12, y + 22, 34, h - 48,
                        kSliderBase + static_cast<int>(c));
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
-        make(page, L"STATIC", widen(s.label).c_str(), SS_CENTER, x, y + h - 22, 62, 20, -1);
+        make(page, L"STATIC", widen(s.label).c_str(), SS_CENTER, x, y + h - 22, 58, 20, -1);
         bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
     }
 
@@ -215,11 +228,14 @@ private:
         bindings_.clear();
         draggingSlider_ = nullptr;
         for (HWND p : pages_) if (p) DestroyWindow(p);
+        for (HWND c : side_) DestroyWindow(c);
+        side_.clear();
         if (tab_) DestroyWindow(tab_);
         pages_.fill(nullptr);
 
+        buildStripPanel();
         tab_ = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
-                               px(kMargin), px(kHeaderH), px(kClientW - 2 * kMargin), px(kClientH - kHeaderH - kMargin),
+                               px(kTabX), px(kBodyTop), px(kClientW - kTabX - kMargin), px(kClientH - kBodyTop - kMargin),
                                hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
         SendMessageW(tab_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
         for (int i = 0; i < kTabCount; ++i) {
@@ -239,91 +255,117 @@ private:
                                            hwnd_, nullptr, GetModuleHandleW(nullptr), this);
         }
         buildRoutingPage(pages_[0]);
-        buildEqPage(pages_[1]);
-        buildDynBassPage(pages_[2]);
-        buildCompressorPage(pages_[3]);
-        buildConvolverPage(pages_[4]);
+        buildWooferPage(pages_[1]);
+        buildEqPage(pages_[2]);
+        buildEffectsPage(pages_[3]);
         selectTab(std::clamp(sel, 0, kTabCount - 1));
         refresh();
     }
 
     // Page contents are added by the tasks that own them; each takes the page window and fills it.
-    void buildRoutingPage(HWND p) {
-        const int lx = 12, lw = 420, rx = 452, rw = 410;
-        addLabel(p, L"Routing mode", lx, 12, 110);
-        addCombo(p, kModeCombo, {{L"Dual split (AUX 1 highs, AUX 2 bass)", 0}, {L"Split stereo (L highs, R bass)", 1},
-                                 {L"2.1 blend on AUX 1", 2}, {L"Solo woofer (bass only)", 3}, {L"Solo satellites (highs only)", 4}},
-                 lx + 118, 12, lw - 118);
-        addLabel(p, L"Woofer slope", lx, 44, 110);
-        addCombo(p, kSlopeCombo, {{L"12 dB/oct", 2}, {L"24 dB/oct", 4}, {L"48 dB/oct", 8}}, lx + 118, 44, lw - 118);
-        addLabel(p, L"Woofer curve", lx, 76, 110);
-        addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
-                 lx + 118, 76, lw - 118);
+    // Left panel, always visible: one box per output (device, gain, mute, solo) and the master box.
+    // Coordinates are at 100 % scale on the main window; every box is kSideW wide with 12 px inside.
+    void buildStripPanel() {
+        const HWND m = hwnd_;
+        const int gx = kMargin, ix = gx + 12, iw = kSideW - 24, labelW = 56;
         std::vector<std::pair<std::wstring, int>> outs;
         for (const auto& d : rc_.devices()) outs.emplace_back(widen(d.name) + (d.isDefault ? L" (default)" : L""), d.idx);
-        addLabel(p, L"AUX 1 output", rx, 12, 110);
-        addCombo(p, kAux1Dev, outs, rx + 118, 12, rw - 118);
-        addLabel(p, L"AUX 2 output", rx, 44, 110);
-        addCombo(p, kAux2Dev, outs, rx + 118, 44, rw - 118);
-        int y = 118;
-        for (Ctl c : {Ctl::Crossover, Ctl::WooferKneeQ, Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ, Ctl::WooferGain,
-                      Ctl::BassBoost, Ctl::AntiRumbleFreq}) {
-            addSlider(p, c, lx, y, lw);
-            y += 32;
-        }
-        addCheck(p, Toggle::AntiRumble, L"Anti-rumble high-pass on the woofer", lx, y + 4, lw);
 
-        y = 118;
-        for (Ctl c : {Ctl::Aux1Gain, Ctl::Aux1Bass, Ctl::Aux1Treble, Ctl::MasterGain}) {
-            addSlider(p, c, rx, y, rw);
-            y += 32;
-        }
-        y += 8;
-        addCheck(p, Toggle::Aux1Mute, L"Mute AUX 1", rx, y, 190);
-        addCheck(p, Toggle::Aux2Mute, L"Mute AUX 2 (woofer)", rx + 200, y, 200);
-        addCheck(p, Toggle::Phase, L"Invert woofer phase", rx, y + 30, 190);
-        addCheck(p, Toggle::TestTone, L"Test tone (50 Hz + 800 Hz)", rx + 200, y + 30, 210);
-        addCheck(p, Toggle::SatHp, L"AUX 1 full range (no high-pass)", rx, y + 60, 300);
-        addButton(p, kSolo1, L"Solo AUX 1", rx, y + 100, 120);
-        addButton(p, kSolo2, L"Solo AUX 2", rx + 130, y + 100, 120);
-        addButton(p, kUnmute, L"Unmute all", rx + 260, y + 100, 120);
-        addButton(p, kReset, L"Reset defaults", rx, y + 150, 160);
+        int gy = kBodyTop;
+        addGroup(m, L"AUX 1 - Satellites", gx, gy, kSideW, 208);
+        addLabel(m, L"Output", ix, gy + 26, labelW);
+        addCombo(m, kAux1Dev, outs, ix + labelW + 2, gy + 26, iw - labelW - 2);
+        addSlider(m, Ctl::Aux1Gain, ix, gy + 62, iw, labelW, L"Gain");
+        addSlider(m, Ctl::Aux1Bass, ix, gy + 96, iw, labelW, L"Bass");
+        addSlider(m, Ctl::Aux1Treble, ix, gy + 130, iw, labelW, L"Treble");
+        addCheck(m, Toggle::Aux1Mute, L"Mute", ix, gy + 168, 80);
+        addButton(m, kSolo1, L"Solo", ix + 90, gy + 166, 90);
+
+        gy += 218;
+        addGroup(m, L"AUX 2 - Woofer", gx, gy, kSideW, 140);
+        addLabel(m, L"Output", ix, gy + 26, labelW);
+        addCombo(m, kAux2Dev, outs, ix + labelW + 2, gy + 26, iw - labelW - 2);
+        addSlider(m, Ctl::WooferGain, ix, gy + 62, iw, labelW, L"Gain");
+        addCheck(m, Toggle::Aux2Mute, L"Mute", ix, gy + 102, 80);
+        addButton(m, kSolo2, L"Solo", ix + 90, gy + 100, 90);
+
+        gy += 150;
+        addGroup(m, L"Master", gx, gy, kSideW, 104);
+        addSlider(m, Ctl::MasterGain, ix, gy + 26, iw, labelW, L"Gain");
+        addButton(m, kUnmute, L"Unmute all", ix, gy + 64, 120);
+        addButton(m, kReset, L"Reset defaults", ix + 130, gy + 64, 134);
+    }
+
+    void buildRoutingPage(HWND p) {
+        const int gx = 6, gw = 600, ix = gx + 12, iw = gw - 24;
+        addGroup(p, L"Split", gx, 6, gw, 136);
+        addLabel(p, L"Mode", ix, 32, 110);
+        addCombo(p, kModeCombo, {{L"Dual split (AUX 1 highs, AUX 2 bass)", 0}, {L"Split stereo (L highs, R bass)", 1},
+                                 {L"2.1 blend on AUX 1", 2}, {L"Solo woofer (bass only)", 3}, {L"Solo satellites (highs only)", 4}},
+                 ix + 112, 32, iw - 112);
+        addSlider(p, Ctl::Crossover, ix, 68, iw, 110);
+        addLabel(p, L"Slope", ix, 102, 110);
+        addCombo(p, kSlopeCombo, {{L"12 dB/oct", 2}, {L"24 dB/oct", 4}, {L"48 dB/oct", 8}}, ix + 112, 102, 160);
+
+        addGroup(p, L"Options", gx, 152, gw, 118);
+        addCheck(p, Toggle::Phase, L"Invert woofer phase", ix, 178, iw);
+        addCheck(p, Toggle::SatHp, L"AUX 1 full range (no high-pass)", ix, 206, iw);
+        addCheck(p, Toggle::TestTone, L"Test tone (50 Hz + 800 Hz)", ix, 234, iw);
+    }
+    void buildWooferPage(HWND p) {
+        const int gx = 6, gw = 600, ix = gx + 12, iw = gw - 24;
+        addGroup(p, L"Woofer voicing", gx, 6, gw, 202);
+        addLabel(p, L"Woofer curve", ix, 32, 110);
+        addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
+                 ix + 112, 32, 220);
+        addSlider(p, Ctl::WooferEqGain, ix, 68, iw, 110);
+        addSlider(p, Ctl::WooferEqFreq, ix, 102, iw, 110);
+        addSlider(p, Ctl::WooferEqQ, ix, 136, iw, 110);
+        addSlider(p, Ctl::WooferKneeQ, ix, 170, iw, 110);
+
+        addGroup(p, L"Punch and protection", gx, 218, gw, 132);
+        addSlider(p, Ctl::BassBoost, ix, 244, iw, 110);
+        addCheck(p, Toggle::AntiRumble, L"Anti-rumble high-pass on the woofer", ix, 278, iw);
+        addSlider(p, Ctl::AntiRumbleFreq, ix, 308, iw, 110);
     }
     void buildEqPage(HWND p) {
-        addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 12, 300);
-        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 24 + static_cast<int>(b) * 82, 46, 330);
-        int x = 24;
+        addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 10, 300);
+        int x = 12;
         for (size_t i = 0; i < std::size(kEqPresets); ++i) {
-            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 400, 150);
-            x += 160;
+            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 40, 112);
+            x += 118;
         }
+        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 12 + static_cast<int>(b) * 60, 84, 350);
     }
-    void buildDynBassPage(HWND p) {
-        addCheck(p, Toggle::DynBass, L"Dynamic Bass enabled", 12, 12, 300);
-        addSlider(p, Ctl::DynBassFreq, 12, 56, 560);
-        addSlider(p, Ctl::DynBassIntensity, 12, 92, 560);
-        addButton(p, kDynQuick, L"Studio Punch (80 Hz + 45 %)", 12, 140, 240);
-    }
-    void buildCompressorPage(HWND p) {
-        addCheck(p, Toggle::Comp, L"Compressor enabled", 12, 12, 300);
-        int y = 56;
+    // Dynamic Bass, Compressor and Convolver side by side: each box carries its own enable checkbox.
+    void buildEffectsPage(HWND p) {
+        const int cx = 6, cw = 330, cix = cx + 12, ciw = cw - 24;   // left column: Compressor
+        addGroup(p, L"Compressor", cx, 6, cw, 272);
+        addCheck(p, Toggle::Comp, L"Compressor enabled", cix, 28, ciw);
+        int y = 62;
         for (Ctl c : {Ctl::CompThreshold, Ctl::CompRatio, Ctl::CompAttack, Ctl::CompRelease, Ctl::CompMakeup}) {
-            addSlider(p, c, 12, y, 560);
-            y += 36;
+            addSlider(p, c, cix, y, ciw, 76);
+            y += 34;
         }
-        addLabel(p, L"Presets", 12, y + 12, 80);
         for (size_t i = 0; i < kCompPresets.size(); ++i) {
             addButton(p, kCompPresetBase + static_cast<int>(i), widen(kCompPresets[i].name).c_str(),
-                      100 + static_cast<int>(i) * 170, y + 10, 160);
+                      cix + static_cast<int>(i) * 104, y + 6, 98);
         }
-    }
-    void buildConvolverPage(HWND p) {
-        addCheck(p, Toggle::Convolver, L"Convolver enabled", 12, 12, 300);
-        addLabel(p, L"Room profile", 12, 56, 110);
+
+        const int rx = 346, rw = 260, rix = rx + 12, riw = rw - 24;   // right column: Dynamic Bass, Convolver
+        addGroup(p, L"Dynamic Bass", rx, 6, rw, 168);
+        addCheck(p, Toggle::DynBass, L"Dynamic Bass enabled", rix, 28, riw);
+        addSlider(p, Ctl::DynBassFreq, rix, 62, riw, 64);
+        addSlider(p, Ctl::DynBassIntensity, rix, 96, riw, 64);
+        addButton(p, kDynQuick, L"Studio Punch (80 Hz + 45 %)", rix, 132, riw);
+
+        addGroup(p, L"Convolver", rx, 184, rw, 132);
+        addCheck(p, Toggle::Convolver, L"Convolver enabled", rix, 206, riw);
+        addLabel(p, L"Room", rix, 240, 46);
         addCombo(p, kConvProfileCombo,
                  {{L"Neutral reference", 0}, {L"Warm studio room", 1}, {L"Cinema spatial space", 2}, {L"Subwoofer room match", 3}},
-                 130, 56, 300);
-        addSlider(p, Ctl::ConvWetDry, 12, 100, 560);
+                 rix + 48, 240, riw - 48);
+        addSlider(p, Ctl::ConvWetDry, rix, 274, riw, 64);
     }
 
     void selectTab(int i) {
@@ -513,7 +555,7 @@ private:
         return false;
     }
     bool smokeClick(int id) {
-        HWND b = GetDlgItem(pages_[0], id);
+        HWND b = GetDlgItem(hwnd_, id);   // the strip panel lives on the main window
         for (HWND p : pages_) if (!b) b = GetDlgItem(p, id);
         if (!b) return false;
         SendMessageW(b, BM_CLICK, 0, 0);
@@ -531,6 +573,40 @@ private:
         const RECT cr{0, 0, px(kClientW), px(kClientH)};
         HDC dc = GetDC(hwnd_);
         HGDIOBJ oldFont = SelectObject(dc, font_);
+        // Every child of `parent` must lie inside `pr`, its text must fit its box, and no two boxes of one
+        // parent may overlap (group frames are the one allowed container).
+        auto checkChildren = [&](HWND parent, const RECT& pr, const std::string& where) {
+            std::vector<std::pair<RECT, std::string>> boxes;
+            for (HWND c = GetWindow(parent, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+                if (c == tab_ || std::find(pages_.begin(), pages_.end(), c) != pages_.end()) continue;
+                RECT r;
+                GetWindowRect(c, &r);
+                MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&r), 2);
+                wchar_t cls[32] = {}, txt[160] = {};
+                GetClassNameW(c, cls, 32);
+                GetWindowTextW(c, txt, 160);
+                const std::string name = tag + where + " control id " + std::to_string(GetDlgCtrlID(c));
+                expect(r.left >= 0 && r.top >= 0 && r.right <= pr.right && r.bottom <= pr.bottom, name + " is clipped by its parent");
+                const std::wstring k = cls;
+                const LONG style = static_cast<LONG>(GetWindowLongPtrW(c, GWL_STYLE)) & BS_TYPEMASK;
+                const bool group = k == L"Button" && style == BS_GROUPBOX;
+                const bool combo = k == L"ComboBox";
+                if (!group && !combo) boxes.emplace_back(r, name + " '" + widenBack(txt) + "'");
+                const int len = static_cast<int>(wcslen(txt));
+                if (len == 0 || (k != L"Static" && k != L"Button")) continue;
+                SIZE sz{};
+                GetTextExtentPoint32W(dc, txt, len, &sz);
+                const bool box = k == L"Button" && (style == BS_AUTOCHECKBOX || style == BS_CHECKBOX);
+                const int pad = k == L"Static" ? 0 : (box ? px(22) : px(16));
+                expect(sz.cx + pad <= r.right - r.left, name + " text '" + std::string(widenBack(txt)) + "' does not fit");
+            }
+            for (size_t a = 0; a < boxes.size(); ++a)
+                for (size_t b = a + 1; b < boxes.size(); ++b) {
+                    RECT x;
+                    expect(!IntersectRect(&x, &boxes[a].first, &boxes[b].first), boxes[a].second + " overlaps " + boxes[b].second);
+                }
+        };
+        checkChildren(hwnd_, cr, "strip panel");
         for (int pi = 0; pi < kTabCount; ++pi) {
             const HWND page = pages_[static_cast<size_t>(pi)];
             RECT pr;
@@ -539,25 +615,7 @@ private:
             GetWindowRect(page, &pw);
             MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&pw), 2);
             expect(pw.left >= 0 && pw.top >= 0 && pw.right <= cr.right && pw.bottom <= cr.bottom, tag + "page " + std::to_string(pi) + " outside window");
-            for (HWND c = GetWindow(page, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
-                RECT r;
-                GetWindowRect(c, &r);
-                MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&r), 2);
-                wchar_t cls[32] = {}, txt[160] = {};
-                GetClassNameW(c, cls, 32);
-                GetWindowTextW(c, txt, 160);
-                const std::string name = tag + "tab " + std::to_string(pi) + " control id " + std::to_string(GetDlgCtrlID(c));
-                expect(r.left >= 0 && r.top >= 0 && r.right <= pr.right && r.bottom <= pr.bottom, name + " is clipped by its page");
-                const std::wstring k = cls;
-                const int len = static_cast<int>(wcslen(txt));
-                if (len == 0 || (k != L"Static" && k != L"Button")) continue;
-                SIZE sz{};
-                GetTextExtentPoint32W(dc, txt, len, &sz);
-                const LONG style = static_cast<LONG>(GetWindowLongPtrW(c, GWL_STYLE)) & BS_TYPEMASK;
-                const bool box = k == L"Button" && (style == BS_AUTOCHECKBOX || style == BS_CHECKBOX);
-                const int pad = k == L"Static" ? 0 : (box ? px(22) : px(16));
-                expect(sz.cx + pad <= r.right - r.left, name + " text '" + std::string(widenBack(txt)) + "' does not fit");
-            }
+            checkChildren(page, pr, "tab " + std::to_string(pi));
         }
         SelectObject(dc, oldFont);
         ReleaseDC(hwnd_, dc);
@@ -698,20 +756,30 @@ private:
         const int slotW = px((kClientW - 2 * kMargin) / 4);
         for (int i = 0; i < 3; ++i) {
             const int x = px(kMargin) + i * slotW;
-            drawMeter(mem, x, px(14), slotW - px(14), px(18), meters[i].name, meters[i].db);
+            drawMeter(mem, x, px(8), slotW - px(14), px(18), meters[i].name, meters[i].db);
         }
         // Compressor gain reduction as text (0 dB = no reduction).
         const int x = px(kMargin) + 3 * slotW;
         wchar_t buf[48];
         std::swprintf(buf, 48, L"Comp GR  %.1f dB", static_cast<double>(std::min(0.0f, last_.meterCompGr)));
-        RECT tr{x, px(14), x + slotW, px(32)};
+        RECT tr{x, px(8), x + slotW, px(26)};
         DrawTextW(mem, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        // Which input the router listens to: our virtual device, or just whatever Windows is playing.
-        SetTextColor(mem, GetSysColor(COLOR_GRAYTEXT));
-        RECT dr{px(kMargin), px(38), px(kClientW - kMargin), px(56)};
-        DrawTextW(mem, last_.driverInstalled ? L"Virtual driver: installed"
-                                              : L"Virtual driver: not installed - capturing the Windows default device",
+        // Which input the router listens to: our virtual device (green dot) or just whatever Windows is playing.
+        const bool drv = last_.driverInstalled;
+        HBRUSH dot = CreateSolidBrush(drv ? RGB(60, 180, 90) : RGB(220, 160, 30));
+        HGDIOBJ oldBrush = SelectObject(mem, dot);
+        HGDIOBJ oldPen = SelectObject(mem, GetStockObject(NULL_PEN));
+        Ellipse(mem, px(kMargin), px(33), px(kMargin) + px(10), px(43));
+        SelectObject(mem, oldPen);
+        SelectObject(mem, oldBrush);
+        DeleteObject(dot);
+        RECT dr{px(kMargin + 18), px(30), px(kClientW - kMargin), px(48)};
+        DrawTextW(mem, drv ? L"Driver: installed"
+                           : L"Driver: not installed - capturing the Windows default device",
                   -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        // A hairline under the header separates it from the panels.
+        RECT line{0, hr.bottom - 1, hr.right, hr.bottom};
+        FillRect(mem, &line, GetSysColorBrush(COLOR_3DSHADOW));
 
         BitBlt(hdc, 0, 0, hr.right, hr.bottom, mem, 0, 0, SRCCOPY);
         SelectObject(mem, oldFont);
@@ -786,7 +854,7 @@ private:
                 }
                 return 0;
             case WM_ERASEBKGND: {
-                // Everything below the header is covered by the tab control; clear only the strip of the header.
+                // The strip panel sits straight on the main window, so clear everything below the header.
                 RECT r;
                 GetClientRect(h, &r);
                 r.top = px(kHeaderH);
