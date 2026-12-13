@@ -58,6 +58,7 @@ Snapshot EngineControl::status() {
     }
     if (r_.driverInstalled) s.driverInstalled = r_.driverInstalled();
     s.sampleRate = r_.sampleRate;
+    if (r_.delayTools.status) s.delay = r_.delayTools.status();
     if (r_.chosenAux1) s.aux1Idx = r_.chosenAux1();
     if (r_.chosenAux2) s.aux2Idx = r_.chosenAux2();
     return s;

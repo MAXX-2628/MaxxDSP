@@ -26,13 +26,13 @@ struct Rig {
     std::atomic<bool> driver{false};
     EngineControl ctl;
 
-    explicit Rig(std::vector<DeviceInfo> devs = {})
+    explicit Rig(std::vector<DeviceInfo> devs = {}, DelayTools tools = {})
         : ctl(EngineRefs{crossover, kneeQ, eqGain, eqFreq, eqQ, wooferGain, aux1Gain, aux1Bass, aux1Treble, master,
                          rumbleFreq, punch, aux1Delay, aux2Delay, aux1Muted, aux2Muted, satHp, phase, tone, rumble, slope, profile, mode,
                          target1, target2, reconfig, modules, mtx,
                          [this] { ++nWoofer; }, [this] { ++nRumble; }, [this] { ++nPunch; }, [this] { ++nTone; },
                          [this] { return meterVals; }, [] { return 1; }, [] { return 2; }, std::move(devs),
-                         [this] { return driver.load(); }}) {}
+                         [this] { return driver.load(); }, {}, 48000.0f, std::move(tools)}) {}
 };
 
 } // namespace
@@ -336,4 +336,33 @@ TEST(EngineControl, ResetClearsDelays) {
     r.ctl.reset();
     EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux1Delay), 0.0f, 1e-4f);
     EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux2Delay), 0.0f, 1e-4f);
+}
+
+TEST(EngineControl, ClickTestAndMeasureForward) {
+    int clickCalls = 0, measureCalls = 0;
+    bool lastClick = false;
+    DelayTools t;
+    t.clickTest = [&](bool on) { ++clickCalls; lastClick = on; };
+    t.measure = [&] { ++measureCalls; };
+    t.status = [] { DelayStatus s; s.clickTestOn = true; s.measuring = true; s.message = "hello"; return s; };
+    Rig r({}, std::move(t));
+    r.ctl.setClickTest(true);
+    EXPECT_EQ(clickCalls, 1);
+    EXPECT_TRUE(lastClick);
+    r.ctl.startMeasure();
+    EXPECT_EQ(measureCalls, 1);
+    const Snapshot s = r.ctl.status();
+    EXPECT_TRUE(s.delay.clickTestOn);
+    EXPECT_TRUE(s.delay.measuring);
+    EXPECT_EQ(s.delay.message, std::string("hello"));
+}
+
+TEST(EngineControl, DelayToolsOptional) {
+    Rig r;
+    r.ctl.setClickTest(true);   // nothing to forward to: must not crash
+    r.ctl.startMeasure();
+    const Snapshot s = r.ctl.status();
+    EXPECT_FALSE(s.delay.clickTestOn);
+    EXPECT_FALSE(s.delay.measuring);
+    EXPECT_TRUE(s.delay.message.empty());
 }

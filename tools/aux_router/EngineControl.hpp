@@ -12,6 +12,13 @@
 namespace maxxdsp::tools {
 
 // References to the router's own state. EngineControl owns nothing: main() keeps the atomics.
+// Actions and state that live in main() because they need the audio devices; all optional.
+struct DelayTools {
+    std::function<void(bool)> clickTest;
+    std::function<void()> measure;
+    std::function<DelayStatus()> status;
+};
+
 struct EngineRefs {
     std::atomic<float>& crossoverFreq;
     std::atomic<float>& wooferKneeQ;
@@ -48,6 +55,7 @@ struct EngineRefs {
     std::function<bool()> driverInstalled; // optional; empty = not installed
     std::function<void(float*, size_t)> readInput;   // optional: the newest n input samples (mono), for the spectrum
     float sampleRate = 48000.0f;
+    DelayTools delayTools;                           // optional: click test and Measure
 };
 
 class EngineControl final : public RouterControl {
@@ -72,6 +80,8 @@ public:
         else std::fill(dst, dst + n, 0.0f);
     }
     void selectDevices(int aux1, int aux2) override;
+    void setClickTest(bool on) override { if (r_.delayTools.clickTest) r_.delayTools.clickTest(on); }
+    void startMeasure() override { if (r_.delayTools.measure) r_.delayTools.measure(); }
 
 private:
     EngineRefs r_;

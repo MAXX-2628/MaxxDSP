@@ -15,6 +15,7 @@
 #include "IngestDevice.hpp"
 #include "Spectrum.hpp"
 #include "DelayLine.hpp"
+#include "DelayMeasure.hpp"
 #include "DefaultDeviceGuard.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
@@ -555,6 +556,7 @@ int main(int argc, char* argv[]) {
     tools::DelayLine delayAux1, delayAux2;   // line AUX 1 and AUX 2 up in time; only the audio path touches them
     delayAux1.configure(tools::delayMsToFrames(100.0f, sampleRate));
     delayAux2.configure(tools::delayMsToFrames(100.0f, sampleRate));
+    tools::ClickSequencer clicks;            // Test click / Measure: plays clicks instead of the routed audio; guarded by dspMutex
     meterIn.configure(sampleRate);
     meterAux1.configure(sampleRate);
     meterAux2.configure(sampleRate);
@@ -712,8 +714,13 @@ int main(int argc, char* argv[]) {
             std::fill_n(bufAux2Dispatch.data(), frames * 2, 0.0f);
         }
 
-        delayAux1.setDelayFrames(tools::delayMsToFrames(aux1DelayMs.load(std::memory_order_relaxed), sampleRate));
-        delayAux2.setDelayFrames(tools::delayMsToFrames(aux2DelayMs.load(std::memory_order_relaxed), sampleRate));
+        // Test click / Measure replace the routed audio on both outputs. They go through the delay line, so the
+        // sliders are heard; Measure bypasses the delay (its clicks must show the raw difference between the outputs).
+        const bool clicking = clicks.active();
+        const bool bypassDelay = clicking && clicks.isMeasure();
+        if (clicking) clicks.fill(bufAux1Dispatch.data(), bufAux2Dispatch.data(), frames);
+        delayAux1.setDelayFrames(bypassDelay ? 0 : tools::delayMsToFrames(aux1DelayMs.load(std::memory_order_relaxed), sampleRate));
+        delayAux2.setDelayFrames(bypassDelay ? 0 : tools::delayMsToFrames(aux2DelayMs.load(std::memory_order_relaxed), sampleRate));
         delayAux1.process(bufAux1Dispatch.data(), frames);
         delayAux2.process(bufAux2Dispatch.data(), frames);
 
@@ -826,6 +833,17 @@ int main(int argc, char* argv[]) {
         const auto& dev = allDevices[physicalIndices[p]];
         deviceList.push_back({static_cast<int>(p + 1), wideToUtf8(dev.friendlyName), dev.id == defaultDev.id});
     }
+    tools::DelayTools delayTools;
+    delayTools.clickTest = [&](bool on) {
+        std::lock_guard<std::mutex> lk(dspMutex);
+        clicks = on ? tools::ClickSequencer::testPattern(sampleRate) : tools::ClickSequencer();
+    };
+    delayTools.status = [&]() {
+        tools::DelayStatus s;
+        std::lock_guard<std::mutex> lk(dspMutex);
+        s.clickTestOn = clicks.active() && !clicks.isMeasure();
+        return s;
+    };
     tools::EngineControl control(tools::EngineRefs{
         crossoverFreq, wooferKneeQ, wooferEqGainDb, wooferEqFreq, wooferEqQ, aux2GainDb, aux1GainDb, aux1BassDb,
         aux1TrebleDb, masterGainDb, antiRumbleFreq, bassBoostDb, aux1DelayMs, aux2DelayMs, aux1Muted, aux2Muted, satelliteHpBypass, phaseInvert,
@@ -835,7 +853,7 @@ int main(int argc, char* argv[]) {
         [&]() { return std::array<float, 3>{meterIn.peakDb(), meterAux1.peakDb(), meterAux2.peakDb()}; },
         [&]() { return chosenAux1; }, [&]() { return chosenAux2; }, deviceList,
         [driverFound]() { return driverFound; },
-        [&](float* dst, size_t n) { inputTap.readLatest(dst, n); }, sampleRate});
+        [&](float* dst, size_t n) { inputTap.readLatest(dst, n); }, sampleRate, delayTools});
 
     std::cout << "\x1b[2J\x1b[H";
     std::string statusMsg = initialSynth ? "Source: Dual-Tone Synth (50 Hz Sub + 800 Hz Highs)" : "System active. Play YouTube/Spotify or press [T] to toggle the dual-tone test synth.";
@@ -943,6 +961,7 @@ int main(int argc, char* argv[]) {
                                                 allDevices[physicalIndices[newA1 - 1]].id, allDevices[physicalIndices[newA2 - 1]].id)) {
                 statusMsg = "Refused: that output is the device being captured (feedback)";
             } else if (inRange) {
+                { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // the outputs change: stop any click run
                 clientAux1.stop();
                 clientAux2.stop();
 
@@ -1291,6 +1310,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "\nStopping AUX router...\n";
     (void)captureSettings().save(settingsPath); // final write on clean exit
+    { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // never leave a click running
     synthRunning.store(false);
     capture.stop();
     clientAux1.stop();

@@ -12,6 +12,13 @@ enum class Toggle : int {
     Aux1Mute, Aux2Mute, SatHp, Phase, TestTone, AntiRumble, Eq, DynBass, Comp, Convolver, Count
 };
 
+// What the output-timing part of the window shows.
+struct DelayStatus {
+    bool clickTestOn = false;
+    bool measuring = false;
+    std::string message;   // result or failure of the last Measure / the starting delay; empty = nothing to say
+};
+
 struct DeviceInfo {
     int idx = 0; // 1-based, same numbering as the console list
     std::string name;
@@ -28,6 +35,7 @@ struct Snapshot {
     int aux1Idx = 1, aux2Idx = 1;
     bool driverInstalled = false; // the MaxxDSP virtual audio device is the router's input
     float sampleRate = 48000.0f;  // of the input the spectrum reads
+    DelayStatus delay;
 };
 
 inline float snapshotValue(const Snapshot& s, Ctl c) { return s.values[static_cast<size_t>(c)]; }
@@ -66,6 +74,8 @@ struct RouterControl {
     virtual void recentInput(float* dst, size_t n) = 0;  // newest n mono input samples, oldest first (silence if none)
     virtual void setDevices(std::vector<DeviceInfo> d) = 0; // hot-plug: the router found a new list; the window follows
     virtual void selectDevices(int aux1, int aux2) = 0; // 1-based; invalid indices are ignored
+    virtual void setClickTest(bool on) = 0;        // click through both outputs so the delay can be matched by ear
+    virtual void startMeasure() = 0;               // play clicks, record them with the microphone, set the delays
 };
 
 } // namespace maxxdsp::tools
