@@ -58,10 +58,10 @@ Command line (for scripts and testing):
 
 ## What it is not (yet)
 
-- **No virtual audio driver.** The router normally captures from a "MaxxDSP Audio Device"; the driver for that is only a staging folder and is not built or installed. Without it, the router captures from the Windows default device.
+- **The virtual audio driver is test-signed only.** The router normally captures from a "MaxxDSP Audio Device". The driver builds and works, but Windows loads it only with test mode on and Secure Boot off, until Microsoft signs it (see `docs/driver-release.md`). Without it, the router captures from the Windows default device.
 - **No web UI.** The old browser page and its HTTP API were removed from the C++ router. The Rust project in `maxxdsp-rust/` is an unsupported simulator demo that still serves a web page.
 - **Windows only**, 64-bit. The installer is unsigned, so SmartScreen warns on first run.
-- Not planned: dark theme, tray icon, global hotkeys.
+- Not planned: a light theme, tray icon, global hotkeys.
 
 ## Building from source
 

@@ -17,14 +17,22 @@
 #endif
 #define AppName "MaxxDSP"
 #define AppVersion "0.1.0"
+#define AppUrl "https://github.com/MAXX-2628/MaxxDSP"
 
 [Setup]
 AppId={{6F0C5B1E-3C0A-4B8E-9E57-4D58E4A0D2C1}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=MaxxDSP
+AppPublisherURL={#AppUrl}
+AppSupportURL={#AppUrl}/issues
+AppUpdatesURL={#AppUrl}/releases
+AppComments=Splits Windows audio to two outputs: highs to the speakers, bass to the woofer.
+AppCopyright=Copyright (C) 2026 MaxxDSP
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\maxxdsp_aux_router.exe
 OutputDir=Output
 OutputBaseFilename=MaxxDSP-Setup-{#AppVersion}
@@ -32,17 +40,29 @@ Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; The router keeps its settings in %APPDATA%, so a per-user install needs no admin rights.
+; The icon shows on the installer file, in the wizard's title bar and in Add or remove programs.
 SetupIconFile=..\assets\logo\maxxdsp.ico
+; The wizard's side picture and corner mark are the logo on ink, one file per display scale (100, 125, 150, 200 %).
+WizardImageFile=art\wizard-large-100.bmp,art\wizard-large-125.bmp,art\wizard-large-150.bmp,art\wizard-large-200.bmp
+WizardSmallImageFile=art\wizard-small-100.bmp,art\wizard-small-125.bmp,art\wizard-small-150.bmp,art\wizard-small-200.bmp
+; Properties of MaxxDSP-Setup-*.exe in Explorer.
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName={#AppName}
+VersionInfoCompany=MaxxDSP
+VersionInfoDescription={#AppName} setup
+VersionInfoCopyright=Copyright (C) 2026 MaxxDSP
+; The router keeps its settings in %APPDATA%, so a per-user install needs no admin rights.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
 CloseApplications=yes
+RestartApplications=no
+SetupLogging=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 #ifdef DriverDir
-Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights; trusts MaxxDSP's signing certificate and turns on Windows test mode, which needs a restart and Secure Boot off)"; GroupDescription: "Virtual audio device:"; Check: IsAdminInstallMode
+Name: "installdriver"; Description: "Install the MaxxDSP &virtual audio device (test-signed: asks for administrator rights, turns on Windows test mode, needs a restart and Secure Boot off)"; GroupDescription: "Virtual audio device (optional):"; Check: IsAdminInstallMode; Flags: unchecked
 #endif
 
 [Files]
