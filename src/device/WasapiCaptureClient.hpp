@@ -18,6 +18,9 @@ public:
     // Initialize loopback capture on the specified render endpoint (empty string for default)
     bool initializeLoopback(const std::wstring& deviceId = L"");
 
+    // Record from a microphone (empty string for the default capture device); same callback and start/stop as loopback
+    bool initializeMicrophone(const std::wstring& deviceId = L"");
+
     // Set callback invoked when audio packets are captured
     void setCaptureCallback(AudioCaptureCallback callback) noexcept;
 

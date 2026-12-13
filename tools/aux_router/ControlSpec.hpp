@@ -19,6 +19,7 @@ enum class Ctl : int {
     CompThreshold, CompRatio, CompAttack, CompRelease, CompMakeup,
     ConvWetDry,
     EqBand0, EqBand1, EqBand2, EqBand3, EqBand4, EqBand5, EqBand6, EqBand7, EqBand8, EqBand9,
+    Aux1Delay, Aux2Delay,
     Count
 };
 
@@ -64,6 +65,8 @@ inline const std::array<Spec, static_cast<size_t>(Ctl::Count)>& specTable() {
         {Ctl::EqBand7, "4 kHz", -15.0f, 15.0f, 0.5f, "dB", 0.0f},
         {Ctl::EqBand8, "8 kHz", -15.0f, 15.0f, 0.5f, "dB", 0.0f},
         {Ctl::EqBand9, "16 kHz", -15.0f, 15.0f, 0.5f, "dB", 0.0f},
+        {Ctl::Aux1Delay, "AUX 1 delay", 0.0f, 100.0f, 0.5f, "ms", 0.0f},
+        {Ctl::Aux2Delay, "AUX 2 delay", 0.0f, 100.0f, 0.5f, "ms", 0.0f},
     }};
     return t;
 }

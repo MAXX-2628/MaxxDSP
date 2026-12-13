@@ -13,7 +13,8 @@ namespace {
 
 struct Rig {
     std::atomic<float> crossover{100.0f}, kneeQ{0.7071f}, eqGain{6.0f}, eqFreq{75.0f}, eqQ{0.707f}, wooferGain{6.0f},
-        aux1Gain{0.0f}, aux1Bass{0.0f}, aux1Treble{0.0f}, master{0.0f}, rumbleFreq{30.0f}, punch{0.0f};
+        aux1Gain{0.0f}, aux1Bass{0.0f}, aux1Treble{0.0f}, master{0.0f}, rumbleFreq{30.0f}, punch{0.0f},
+        aux1Delay{0.0f}, aux2Delay{0.0f};
     std::atomic<bool> aux1Muted{false}, aux2Muted{false}, satHp{true}, phase{false}, tone{false}, rumble{true};
     std::atomic<int> slope{4}, profile{1}, target1{-1}, target2{-1};
     std::atomic<uint8_t> mode{0};
@@ -25,13 +26,13 @@ struct Rig {
     std::atomic<bool> driver{false};
     EngineControl ctl;
 
-    explicit Rig(std::vector<DeviceInfo> devs = {})
+    explicit Rig(std::vector<DeviceInfo> devs = {}, DelayTools tools = {})
         : ctl(EngineRefs{crossover, kneeQ, eqGain, eqFreq, eqQ, wooferGain, aux1Gain, aux1Bass, aux1Treble, master,
-                         rumbleFreq, punch, aux1Muted, aux2Muted, satHp, phase, tone, rumble, slope, profile, mode,
+                         rumbleFreq, punch, aux1Delay, aux2Delay, aux1Muted, aux2Muted, satHp, phase, tone, rumble, slope, profile, mode,
                          target1, target2, reconfig, modules, mtx,
                          [this] { ++nWoofer; }, [this] { ++nRumble; }, [this] { ++nPunch; }, [this] { ++nTone; },
                          [this] { return meterVals; }, [] { return 1; }, [] { return 2; }, std::move(devs),
-                         [this] { return driver.load(); }}) {}
+                         [this] { return driver.load(); }, {}, 48000.0f, std::move(tools)}) {}
 };
 
 } // namespace
@@ -316,4 +317,52 @@ TEST(EngineControl, RecentInputIsSilenceWithoutATapAndTheRateIsReported) {
     r.ctl.recentInput(buf, 4);
     for (float v : buf) EXPECT_NEAR(v, 0.0f, 1e-9f);
     EXPECT_NEAR(r.ctl.status().sampleRate, 48000.0f, 1e-3f);
+}
+
+TEST(EngineControl, DelayValuesClampAndReport) {
+    Rig r;
+    r.ctl.setValue(Ctl::Aux2Delay, 18.0f);
+    EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux2Delay), 18.0f, 1e-4f);
+    r.ctl.setValue(Ctl::Aux1Delay, 500.0f);
+    EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux1Delay), 100.0f, 1e-4f);
+    r.ctl.setValue(Ctl::Aux1Delay, NAN);   // ignored
+    EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux1Delay), 100.0f, 1e-4f);
+}
+
+TEST(EngineControl, ResetClearsDelays) {
+    Rig r;
+    r.ctl.setValue(Ctl::Aux1Delay, 30.0f);
+    r.ctl.setValue(Ctl::Aux2Delay, 30.0f);
+    r.ctl.reset();
+    EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux1Delay), 0.0f, 1e-4f);
+    EXPECT_NEAR(snapshotValue(r.ctl.status(), Ctl::Aux2Delay), 0.0f, 1e-4f);
+}
+
+TEST(EngineControl, ClickTestAndMeasureForward) {
+    int clickCalls = 0, measureCalls = 0;
+    bool lastClick = false;
+    DelayTools t;
+    t.clickTest = [&](bool on) { ++clickCalls; lastClick = on; };
+    t.measure = [&] { ++measureCalls; };
+    t.status = [] { DelayStatus s; s.clickTestOn = true; s.measuring = true; s.message = "hello"; return s; };
+    Rig r({}, std::move(t));
+    r.ctl.setClickTest(true);
+    EXPECT_EQ(clickCalls, 1);
+    EXPECT_TRUE(lastClick);
+    r.ctl.startMeasure();
+    EXPECT_EQ(measureCalls, 1);
+    const Snapshot s = r.ctl.status();
+    EXPECT_TRUE(s.delay.clickTestOn);
+    EXPECT_TRUE(s.delay.measuring);
+    EXPECT_EQ(s.delay.message, std::string("hello"));
+}
+
+TEST(EngineControl, DelayToolsOptional) {
+    Rig r;
+    r.ctl.setClickTest(true);   // nothing to forward to: must not crash
+    r.ctl.startMeasure();
+    const Snapshot s = r.ctl.status();
+    EXPECT_FALSE(s.delay.clickTestOn);
+    EXPECT_FALSE(s.delay.measuring);
+    EXPECT_TRUE(s.delay.message.empty());
 }

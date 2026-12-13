@@ -138,3 +138,17 @@ TEST(ControlSpec, NudgeSnapsAnOffGridValueAndIgnoresNaN) {
     EXPECT_NEAR(nudged(Ctl::Crossover, 100.4f, +1), 101.0f, 1e-4f);
     EXPECT_NEAR(nudged(Ctl::Crossover, std::nanf(""), +1), 101.0f, 1e-4f); // NaN counts as the default (100)
 }
+
+TEST(ControlSpec, DelayRange) {
+    for (Ctl c : {Ctl::Aux1Delay, Ctl::Aux2Delay}) {
+        const Spec& s = spec(c);
+        EXPECT_NEAR(s.min, 0.0f, 1e-6f);
+        EXPECT_NEAR(s.max, 100.0f, 1e-6f);
+        EXPECT_NEAR(s.step, 0.5f, 1e-6f);
+        EXPECT_NEAR(s.def, 0.0f, 1e-6f);
+        EXPECT_EQ(sliderMax(c), 200);
+    }
+    EXPECT_NEAR(clampValue(Ctl::Aux2Delay, 250.0f), 100.0f, 1e-6f);
+    EXPECT_NEAR(clampValue(Ctl::Aux1Delay, -5.0f), 0.0f, 1e-6f);
+    EXPECT_EQ(formatValue(Ctl::Aux1Delay, 12.5f), std::string("12.5 ms"));
+}

@@ -46,3 +46,14 @@ TEST(WasapiCaptureClient, InitializeLoopbackLifecycle) {
     capture.stop();
     EXPECT_FALSE(capture.isRunning());
 }
+
+TEST(WasapiCaptureClient, MicrophoneWithBogusDeviceFailsCleanly) {
+    WasapiCaptureClient mic;
+    EXPECT_FALSE(mic.initializeMicrophone(L"{0.0.1.00000000}.{no-such-microphone}"));
+    EXPECT_FALSE(mic.isRunning());
+}
+
+TEST(WasapiPlaybackClient, ReportedLatencyIsZeroBeforeInitialize) {
+    WasapiPlaybackClient player;
+    EXPECT_NEAR(player.reportedLatencyMs(), 0.0, 1e-9);
+}

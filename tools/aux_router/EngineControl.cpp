@@ -23,6 +23,8 @@ Snapshot EngineControl::status() {
     put(Ctl::MasterGain, r_.masterGainDb.load(kRelaxed));
     put(Ctl::AntiRumbleFreq, r_.antiRumbleFreq.load(kRelaxed));
     put(Ctl::BassBoost, r_.bassBoostDb.load(kRelaxed));
+    put(Ctl::Aux1Delay, r_.aux1DelayMs.load(kRelaxed));
+    put(Ctl::Aux2Delay, r_.aux2DelayMs.load(kRelaxed));
     s.aux1Muted = r_.aux1Muted.load(kRelaxed);
     s.aux2Muted = r_.aux2Muted.load(kRelaxed);
     s.satHpBypass = r_.satelliteHpBypass.load(kRelaxed);
@@ -56,6 +58,7 @@ Snapshot EngineControl::status() {
     }
     if (r_.driverInstalled) s.driverInstalled = r_.driverInstalled();
     s.sampleRate = r_.sampleRate;
+    if (r_.delayTools.status) s.delay = r_.delayTools.status();
     if (r_.chosenAux1) s.aux1Idx = r_.chosenAux1();
     if (r_.chosenAux2) s.aux2Idx = r_.chosenAux2();
     return s;
@@ -77,6 +80,8 @@ void EngineControl::setValue(Ctl c, float raw) {
         case Ctl::MasterGain: r_.masterGainDb.store(v); break;
         case Ctl::AntiRumbleFreq: r_.antiRumbleFreq.store(v); r_.updateSubsonicFilter(); break;
         case Ctl::BassBoost: r_.bassBoostDb.store(v); r_.updateBassPunch(); break;
+        case Ctl::Aux1Delay: r_.aux1DelayMs.store(v); break;
+        case Ctl::Aux2Delay: r_.aux2DelayMs.store(v); break;
         default: break;
     }
     // Module controls: one ModuleChain setter under the lock, nothing else (audio thread shares it).
@@ -185,6 +190,8 @@ void EngineControl::reset() {
     r_.updateSubsonicFilter();
     r_.phaseInvert.store(false);
     r_.aux2Muted.store(false);
+    r_.aux1DelayMs.store(0.0f);
+    r_.aux2DelayMs.store(0.0f);
 }
 
 void EngineControl::selectDevices(int aux1, int aux2) {

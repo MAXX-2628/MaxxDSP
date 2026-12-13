@@ -122,3 +122,18 @@ TEST(RouterSettings, UnterminatedDeviceIdIsIgnored) {
     EXPECT_EQ(out.aux1DeviceId, std::string(""));
     EXPECT_EQ(out.compRatio, 5.0f);
 }
+
+TEST(RouterSettings, DelayRoundTripAndUnsetDefault) {
+    RouterSettings fresh;
+    EXPECT_EQ(fresh.aux1DelayMs, -1.0f);   // -1 = never set: the router picks a starting delay once
+    EXPECT_EQ(fresh.aux2DelayMs, -1.0f);
+    RouterSettings a;
+    a.aux1DelayMs = 12.5f; a.aux2DelayMs = 0.0f;
+    RouterSettings b;
+    EXPECT_TRUE(RouterSettings::fromJson(a.toJson(), b));
+    EXPECT_EQ(b.aux1DelayMs, 12.5f);
+    EXPECT_EQ(b.aux2DelayMs, 0.0f);        // a saved 0 stays 0
+    RouterSettings old;
+    EXPECT_TRUE(RouterSettings::fromJson("{ \"aux1GainDb\": 1.0 }", old));
+    EXPECT_EQ(old.aux1DelayMs, -1.0f);     // an old file without the keys stays "never set"
+}

@@ -57,7 +57,8 @@ struct WasapiCaptureClient::Impl {
         }
     }
 
-    bool initializeLoopback(const std::wstring& deviceId) {
+    // loopback = capture what a render endpoint plays; otherwise record from a microphone (capture endpoint).
+    bool initializeEndpoint(const std::wstring& deviceId, bool loopback) {
         stop();
 
         HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -68,7 +69,7 @@ struct WasapiCaptureClient::Impl {
         if (FAILED(hr) || !enumerator) return false;
 
         if (deviceId.empty()) {
-            hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+            hr = enumerator->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, &device);
         } else {
             hr = enumerator->GetDevice(deviceId.c_str(), &device);
         }
@@ -100,7 +101,7 @@ struct WasapiCaptureClient::Impl {
         // Loopback mode requires AUDCLNT_STREAMFLAGS_LOOPBACK
         hr = audioClient->Initialize(
             AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+            (loopback ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0) | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
             100000, // 10ms
             0,
             mixFormat,
@@ -122,7 +123,7 @@ struct WasapiCaptureClient::Impl {
         if (FAILED(hr) || !captureClient) return false;
 
         // Initialize silent keep-alive render client to drive loopback clock
-        HRESULT hrKeep = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &keepAliveAudioClient);
+        HRESULT hrKeep = loopback ? device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &keepAliveAudioClient) : E_NOTIMPL;
         if (SUCCEEDED(hrKeep) && keepAliveAudioClient) {
             hrKeep = keepAliveAudioClient->Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
@@ -279,7 +280,11 @@ WasapiCaptureClient::WasapiCaptureClient() : m_impl(std::make_unique<Impl>()) {}
 WasapiCaptureClient::~WasapiCaptureClient() = default;
 
 bool WasapiCaptureClient::initializeLoopback(const std::wstring& deviceId) {
-    return m_impl->initializeLoopback(deviceId);
+    return m_impl->initializeEndpoint(deviceId, true);
+}
+
+bool WasapiCaptureClient::initializeMicrophone(const std::wstring& deviceId) {
+    return m_impl->initializeEndpoint(deviceId, false);
 }
 
 void WasapiCaptureClient::setCaptureCallback(AudioCaptureCallback callback) noexcept {
