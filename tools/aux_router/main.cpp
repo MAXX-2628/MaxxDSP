@@ -14,6 +14,7 @@
 #include "../../src/routing/ModuleChain.hpp"
 #include "IngestDevice.hpp"
 #include "Spectrum.hpp"
+#include "DelayLine.hpp"
 #include "DefaultDeviceGuard.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
@@ -551,6 +552,9 @@ int main(int argc, char* argv[]) {
     dsp::PeakRmsDetector meterAux1;
     dsp::PeakRmsDetector meterAux2;
     tools::SampleTap inputTap;   // feeds the window's spectrum display
+    tools::DelayLine delayAux1, delayAux2;   // line AUX 1 and AUX 2 up in time; only the audio path touches them
+    delayAux1.configure(tools::delayMsToFrames(100.0f, sampleRate));
+    delayAux2.configure(tools::delayMsToFrames(100.0f, sampleRate));
     meterIn.configure(sampleRate);
     meterAux1.configure(sampleRate);
     meterAux2.configure(sampleRate);
@@ -707,6 +711,11 @@ int main(int argc, char* argv[]) {
             std::copy_n(bufSatInterleaved.data(), frames * 2, bufAux1Dispatch.data());
             std::fill_n(bufAux2Dispatch.data(), frames * 2, 0.0f);
         }
+
+        delayAux1.setDelayFrames(tools::delayMsToFrames(aux1DelayMs.load(std::memory_order_relaxed), sampleRate));
+        delayAux2.setDelayFrames(tools::delayMsToFrames(aux2DelayMs.load(std::memory_order_relaxed), sampleRate));
+        delayAux1.process(bufAux1Dispatch.data(), frames);
+        delayAux2.process(bufAux2Dispatch.data(), frames);
 
         if (ringAux1.write(bufAux1Dispatch.data(), frames * 2) < frames * 2 ||
             ringAux2.write(bufAux2Dispatch.data(), frames * 2) < frames * 2) {
