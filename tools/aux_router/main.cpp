@@ -163,6 +163,7 @@ int main(int argc, char* argv[]) {
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
     bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
     bool noGui = false, showConsole = false, uiSmoke = false, measureOnce = false;
+    float measureTestDelayMs = 0.0f;   // developer: AUX 2 stays delayed by this much during --measure-delay, to prove Measure finds it
     std::string uiShot;
     std::filesystem::path settingsOverride;
 
@@ -206,6 +207,8 @@ int main(int argc, char* argv[]) {
             measureOnce = true;
             noGui = true;
             autostart = true;
+        } else if (arg == "--measure-test-delay" && i + 1 < argc) {
+            measureTestDelayMs = std::stof(argv[++i]);
         } else if (arg == "--no-gui") {
             noGui = true;
         } else if (arg == "--console") {
@@ -599,12 +602,20 @@ int main(int argc, char* argv[]) {
         { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // real audio is back from here on
         mic.stop();   // joins the capture thread: `rec` is ours again
         if (measureAbort.load()) { setDelayMsg("Measure stopped: outputs were changed."); return false; }
-        const auto found = tools::locateClicks(rec, tools::makeClick(micRate), 6, static_cast<size_t>(micRate * 0.2f));
+        const auto found = tools::locateClickTrain(tools::highPassed(rec, micRate, 500.0f), tools::makeSweep(micRate),
+                                                       tools::makeSweep(micRate, true), micRate, 400.0f);
         if (!found) {
             setDelayMsg("Could not hear the clicks. Raise the volume, move the microphone closer and try again.");
             return false;
         }
         const auto diff = tools::latencyDifferenceMs(*found, micRate, 400.0f);
+        if (measureOnce) {   // developer check: show what was heard
+            double peak = 0.0;
+            for (float v : rec) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+            std::cout << "[MEASURE] mic " << micRate << " Hz, " << rec.size() << " frames, loudest sample " << peak << "; sweeps at (ms):";
+            for (size_t a : *found) std::cout << " " << 1000.0 * static_cast<double>(a) / static_cast<double>(micRate);
+            std::cout << "\n";
+        }
         if (!diff) {
             setDelayMsg("The clicks were not steady enough to measure. Try again in a quieter room.");
             return false;
@@ -778,7 +789,7 @@ int main(int argc, char* argv[]) {
         // Test click / Measure replace the routed audio on both outputs. They go through the delay line, so the
         // sliders are heard; Measure bypasses the delay (its clicks must show the raw difference between the outputs).
         const bool clicking = clicks.active();
-        const bool bypassDelay = clicking && clicks.isMeasure();
+        const bool bypassDelay = clicking && clicks.isMeasure() && !(measureOnce && measureTestDelayMs > 0.0f);
         if (clicking) clicks.fill(bufAux1Dispatch.data(), bufAux2Dispatch.data(), frames);
         delayAux1.setDelayFrames(bypassDelay ? 0 : tools::delayMsToFrames(aux1DelayMs.load(std::memory_order_relaxed), sampleRate));
         delayAux2.setDelayFrames(bypassDelay ? 0 : tools::delayMsToFrames(aux2DelayMs.load(std::memory_order_relaxed), sampleRate));
@@ -1098,6 +1109,7 @@ int main(int argc, char* argv[]) {
     // Developer check: Measure once without a window (the test PC has no desktop to press the button on).
     int measureExit = 0;
     if (measureOnce) {
+        if (measureTestDelayMs > 0.0f) aux2DelayMs.store(std::clamp(measureTestDelayMs, 0.0f, 100.0f));
         std::this_thread::sleep_for(std::chrono::seconds(1));   // let both outputs fill their cushion first
         measureExit = runMeasure() ? 0 : 1;
         { std::lock_guard<std::mutex> lk(delayMsgMutex); std::cout << "[MEASURE] " << delayMsg << "\n"; }
