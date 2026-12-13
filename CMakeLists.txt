@@ -200,6 +200,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_IngestDevice.cpp
     tests/unit/Test_Spectrum.cpp
     tests/unit/Test_DelayLine.cpp
+    tests/unit/Test_DelayMeasure.cpp
     tests/unit/Test_DefaultDeviceGuard.cpp
     tests/unit/Test_ToneDetect.cpp
     tools/aux_router/EngineControl.cpp
