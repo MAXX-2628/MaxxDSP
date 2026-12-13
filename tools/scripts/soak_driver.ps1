@@ -39,8 +39,10 @@ function WaitFor([scriptblock]$cond, [int]$seconds = 30) {
 }
 function PoolBytes {
     if (-not $PoolMon) { return -1 }
-    $tmp = Join-Path $env:TEMP 'maxxdsp_pool.txt'
-    Remove-Item $tmp -ErrorAction SilentlyContinue
+    # poolmon -n APPENDS to an existing file, so the file must be gone before every snapshot (a failed delete once
+    # made every reading add up all earlier ones). Keep it next to the script: $env:TEMP can be unusable when detached.
+    $tmp = Join-Path $PSScriptRoot 'maxxdsp_pool.txt'
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop }
     & $PoolMon -n $tmp -b | Out-Null
     $sum = 0L
     foreach ($l in (Get-Content $tmp -ErrorAction SilentlyContinue)) {
@@ -85,6 +87,8 @@ if ($bad.Count -gt 0) { Fail "$($bad.Count) bugcheck / unexpected-restart event(
 
 $poolEnd = PoolBytes
 Say "soak end: pool bytes at end: $poolEnd"
+# A driver that frees what it allocates ends near where it started; allow 64 KB of slack for in-flight objects.
+if ($poolStart -ge 0 -and ($poolEnd - $poolStart) -gt 65536) { Fail "driver pool grew from $poolStart to $poolEnd bytes (leak?)" }
 $msg = "SOAK OK: $cycles cycles ($toggles device disable/enable, $streams rate/format streams, pool bytes $poolStart -> $poolEnd)"
 Say $msg
 Write-Host $msg
