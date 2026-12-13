@@ -33,6 +33,9 @@ public:
     [[nodiscard]] uint32_t channelCount() const noexcept;
     [[nodiscard]] uint32_t bufferFrameCount() const noexcept;
     [[nodiscard]] uint64_t underrunCount() const noexcept;
+    // What the device reports as its delay (GetStreamLatency plus one buffer), in ms; 0 before initialize().
+    // Some devices (Bluetooth especially) under-report, so treat it as a starting guess.
+    [[nodiscard]] double reportedLatencyMs() const noexcept;
 
 private:
     struct Impl;

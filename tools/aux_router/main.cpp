@@ -162,7 +162,7 @@ int main(int argc, char* argv[]) {
     float initialCrossover = 100.0f; // 100 Hz default clean split (Satellites > 100 Hz, Woofer < 100 Hz)
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
     bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
-    bool noGui = false, showConsole = false, uiSmoke = false;
+    bool noGui = false, showConsole = false, uiSmoke = false, measureOnce = false;
     std::string uiShot;
     std::filesystem::path settingsOverride;
 
@@ -176,6 +176,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  --freq <Hz>            Initial crossover cutoff frequency (30 - 400 Hz, default 100 Hz)\n";
             std::cout << "  --gain <dB>            Initial woofer bass volume gain (-40 to +30 dB)\n";
             std::cout << "  --no-gui               Run in headless console mode without opening the control window\n";
+            std::cout << "  --measure-delay        Play clicks on both outputs, record them with the microphone, set the delays, exit\n";
             std::cout << "  --console              Keep the console window visible next to the control window\n";
             std::cout << "  --ui-smoke             Drive every control of the window, check the results, then exit\n";
             std::cout << "  --settings <file>      Use this settings file instead of %APPDATA%\\MaxxDSP\\aux_router.json\n";
@@ -201,6 +202,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--gain" && i + 1 < argc) {
             initialWooferGain = std::stof(argv[++i]);
             gainFlag = true;
+        } else if (arg == "--measure-delay") {   // developer check: run Measure once, headless, print the result, exit
+            measureOnce = true;
+            noGui = true;
+            autostart = true;
         } else if (arg == "--no-gui") {
             noGui = true;
         } else if (arg == "--console") {
@@ -557,6 +562,62 @@ int main(int argc, char* argv[]) {
     delayAux1.configure(tools::delayMsToFrames(100.0f, sampleRate));
     delayAux2.configure(tools::delayMsToFrames(100.0f, sampleRate));
     tools::ClickSequencer clicks;            // Test click / Measure: plays clicks instead of the routed audio; guarded by dspMutex
+
+    // Output timing: Measure plays clicks on both outputs, records them with the default microphone and sets the delays.
+    std::atomic<bool> measuring{false}, measureAbort{false};
+    std::mutex delayMsgMutex;
+    std::string delayMsg;   // what the window shows under the timing controls
+    std::thread measureThread;
+    auto setDelayMsg = [&](std::string m) { std::lock_guard<std::mutex> lk(delayMsgMutex); delayMsg = std::move(m); };
+    // The earlier output is delayed, the other is 0; snapped to the slider's 0.5 ms grid.
+    auto applyAlignment = [&](const tools::Alignment& a) {
+        aux1DelayMs.store(std::clamp(std::round(a.aux1Ms * 2.0f) / 2.0f, 0.0f, 100.0f));
+        aux2DelayMs.store(std::clamp(std::round(a.aux2Ms * 2.0f) / 2.0f, 0.0f, 100.0f));
+    };
+    // Blocking (about 4.5 s). True when the delays were set; on every failure the delays are untouched,
+    // the message says why, and normal audio is back.
+    auto runMeasure = [&]() -> bool {
+        device::WasapiCaptureClient mic;
+        if (!mic.initializeMicrophone()) {
+            setDelayMsg("No microphone found, or Windows is blocking microphone access.");
+            return false;
+        }
+        const float micRate = static_cast<float>(mic.sampleRate());
+        std::vector<float> rec;
+        rec.reserve(static_cast<size_t>(micRate * 5.0f));
+        const size_t recLimit = static_cast<size_t>(micRate * 4.5f);
+        mic.setCaptureCallback([&](const float* data, uint32_t frames, uint32_t channels) {
+            for (uint32_t f = 0; f < frames && rec.size() < recLimit; ++f) rec.push_back(data[static_cast<size_t>(f) * channels]);
+        });
+        if (!mic.start()) {
+            setDelayMsg("Could not start the microphone.");
+            return false;
+        }
+        { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer::measurePattern(sampleRate); }
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(4200);   // pattern is 3.3 s + the outputs' own delay
+        while (std::chrono::steady_clock::now() < end && !measureAbort.load()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // real audio is back from here on
+        mic.stop();   // joins the capture thread: `rec` is ours again
+        if (measureAbort.load()) { setDelayMsg("Measure stopped: outputs were changed."); return false; }
+        const auto found = tools::locateClicks(rec, tools::makeClick(micRate), 6, static_cast<size_t>(micRate * 0.2f));
+        if (!found) {
+            setDelayMsg("Could not hear the clicks. Raise the volume, move the microphone closer and try again.");
+            return false;
+        }
+        const auto diff = tools::latencyDifferenceMs(*found, micRate, 400.0f);
+        if (!diff) {
+            setDelayMsg("The clicks were not steady enough to measure. Try again in a quieter room.");
+            return false;
+        }
+        const auto align = tools::alignDelays(0.0f, *diff);
+        if (!align) {
+            setDelayMsg("The outputs differ by more than 100 ms. Check the device choice.");
+            return false;
+        }
+        applyAlignment(*align);
+        setDelayMsg(tools::alignmentMessage(*align, true));
+        return true;
+    };
     meterIn.configure(sampleRate);
     meterAux1.configure(sampleRate);
     meterAux2.configure(sampleRate);
@@ -797,6 +858,17 @@ int main(int argc, char* argv[]) {
     clientAux2.start();
     capture.start();
 
+    // First run (or an older settings file): start from the delay the two devices report, so a typical pair is close
+    // before the user touches anything. Measure and the sliders take over from there and are saved.
+    if (delayNeverSet && !uiSmoke) {
+        const double l1 = clientAux1.reportedLatencyMs(), l2 = clientAux2.reportedLatencyMs();
+        std::cout << "Reported output latency: AUX 1 " << l1 << " ms, AUX 2 " << l2 << " ms\n";
+        if (const auto align = tools::alignDelays(static_cast<float>(l1), static_cast<float>(l2))) {
+            applyAlignment(*align);
+            setDelayMsg("Starting delay set from the devices' reported latency. " + tools::alignmentMessage(*align, false));
+        }
+    }
+
     // Test Synth Generator (50 Hz Sub-bass + 800 Hz High tone)
     std::atomic<uint64_t> synthPhase{0};
     std::atomic<bool> synthRunning{true};
@@ -838,10 +910,23 @@ int main(int argc, char* argv[]) {
         std::lock_guard<std::mutex> lk(dspMutex);
         clicks = on ? tools::ClickSequencer::testPattern(sampleRate) : tools::ClickSequencer();
     };
+    delayTools.measure = [&]() {
+        if (uiSmoke) { setDelayMsg("Measure is skipped in the self-test."); return; }
+        if (measuring.exchange(true)) return;   // one at a time
+        if (measureThread.joinable()) measureThread.join();   // the previous run has finished: measuring was false
+        measureAbort.store(false);
+        setDelayMsg("Measuring... keep the room quiet.");
+        measureThread = std::thread([&]() { (void)runMeasure(); measuring.store(false); });
+    };
     delayTools.status = [&]() {
         tools::DelayStatus s;
-        std::lock_guard<std::mutex> lk(dspMutex);
-        s.clickTestOn = clicks.active() && !clicks.isMeasure();
+        {
+            std::lock_guard<std::mutex> lk(dspMutex);
+            s.clickTestOn = clicks.active() && !clicks.isMeasure();
+        }
+        s.measuring = measuring.load();
+        std::lock_guard<std::mutex> lk(delayMsgMutex);
+        s.message = delayMsg;
         return s;
     };
     tools::EngineControl control(tools::EngineRefs{
@@ -961,6 +1046,7 @@ int main(int argc, char* argv[]) {
                                                 allDevices[physicalIndices[newA1 - 1]].id, allDevices[physicalIndices[newA2 - 1]].id)) {
                 statusMsg = "Refused: that output is the device being captured (feedback)";
             } else if (inRange) {
+                measureAbort.store(true);   // a running Measure ends on its own and says why
                 { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // the outputs change: stop any click run
                 clientAux1.stop();
                 clientAux2.stop();
@@ -1006,6 +1092,16 @@ int main(int argc, char* argv[]) {
             ConsoleCtrlHandler(0);
         };
         guiExit = tools::runControlWindow(control, tick, wo);
+        running = false;
+    }
+
+    // Developer check: Measure once without a window (the test PC has no desktop to press the button on).
+    int measureExit = 0;
+    if (measureOnce) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));   // let both outputs fill their cushion first
+        measureExit = runMeasure() ? 0 : 1;
+        { std::lock_guard<std::mutex> lk(delayMsgMutex); std::cout << "[MEASURE] " << delayMsg << "\n"; }
+        std::cout << "[MEASURE] AUX 1 delay " << aux1DelayMs.load() << " ms, AUX 2 delay " << aux2DelayMs.load() << " ms\n";
         running = false;
     }
 
@@ -1310,6 +1406,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << "\nStopping AUX router...\n";
     (void)captureSettings().save(settingsPath); // final write on clean exit
+    measureAbort.store(true);
+    if (measureThread.joinable()) measureThread.join();
     { std::lock_guard<std::mutex> lk(dspMutex); clicks = tools::ClickSequencer(); }   // never leave a click running
     synthRunning.store(false);
     capture.stop();
@@ -1329,5 +1427,5 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "[OK] MaxxDSP stopped cleanly.\n";
-    return guiExit;
+    return measureOnce ? measureExit : guiExit;
 }

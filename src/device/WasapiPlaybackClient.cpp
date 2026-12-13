@@ -275,4 +275,12 @@ uint64_t WasapiPlaybackClient::underrunCount() const noexcept {
     return m_impl->underrunCount.load();
 }
 
+double WasapiPlaybackClient::reportedLatencyMs() const noexcept {
+    if (!m_impl->audioClient || m_impl->bufferFrameCount == 0 || m_impl->sampleRate == 0) return 0.0;
+    REFERENCE_TIME streamLatency = 0;   // 100 ns units
+    if (FAILED(m_impl->audioClient->GetStreamLatency(&streamLatency))) streamLatency = 0;
+    return static_cast<double>(streamLatency) / 10000.0 +
+           1000.0 * static_cast<double>(m_impl->bufferFrameCount) / static_cast<double>(m_impl->sampleRate);
+}
+
 } // namespace maxxdsp::device
