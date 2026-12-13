@@ -25,6 +25,8 @@ struct EngineRefs {
     std::atomic<float>& masterGainDb;
     std::atomic<float>& antiRumbleFreq;
     std::atomic<float>& bassBoostDb;
+    std::atomic<float>& aux1DelayMs;
+    std::atomic<float>& aux2DelayMs;
     std::atomic<bool>& aux1Muted;
     std::atomic<bool>& aux2Muted;
     std::atomic<bool>& satelliteHpBypass;

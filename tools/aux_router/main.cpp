@@ -364,6 +364,10 @@ int main(int argc, char* argv[]) {
     std::atomic<float> aux1TrebleDb{0.0f}; // AUX 1 Treble tone control (-12 dB to +12 dB @ 8000 Hz)
     std::atomic<float> aux2GainDb{std::clamp(initialWooferGain, -40.0f, 30.0f)}; // Woofer Bass gain trim (-40 dB to +30 dB)
     std::atomic<float> masterGainDb{0.0f}; // Master Volume trim (-40 dB to +6 dB)
+    std::atomic<float> aux1DelayMs{0.0f};  // Output delay (0..100 ms) that lines AUX 1 up with AUX 2 in time
+    std::atomic<float> aux2DelayMs{0.0f};
+    // Never saved before (first run or an older settings file): a starting delay is chosen from the devices' latency.
+    const bool delayNeverSet = !haveSaved || (saved.aux1DelayMs < 0.0f && saved.aux2DelayMs < 0.0f);
     std::atomic<float> bassBoostDb{0.0f}; // 0 dB, +6 dB, +12 dB, +18 dB sub-bass punch
     std::atomic<float> bassBoostFreq{60.0f}; // Sub-bass punch center frequency (Hz)
     std::atomic<bool> phaseInvert{false}; // Subwoofer phase inversion (0° vs 180°)
@@ -404,6 +408,8 @@ int main(int argc, char* argv[]) {
             aux1BassDb.store(std::clamp(s.aux1BassDb, -12.0f, 12.0f));
             aux1TrebleDb.store(std::clamp(s.aux1TrebleDb, -12.0f, 12.0f));
             masterGainDb.store(std::clamp(s.masterGainDb, -40.0f, 6.0f));
+            if (s.aux1DelayMs >= 0.0f) aux1DelayMs.store(std::clamp(s.aux1DelayMs, 0.0f, 100.0f));
+            if (s.aux2DelayMs >= 0.0f) aux2DelayMs.store(std::clamp(s.aux2DelayMs, 0.0f, 100.0f));
             bassBoostDb.store(std::clamp(s.bassBoostDb, 0.0f, 18.0f));
             bassBoostFreq.store(std::clamp(s.bassBoostFreq, 30.0f, 120.0f));
             phaseInvert.store(s.phaseInvert);
@@ -813,7 +819,7 @@ int main(int argc, char* argv[]) {
     }
     tools::EngineControl control(tools::EngineRefs{
         crossoverFreq, wooferKneeQ, wooferEqGainDb, wooferEqFreq, wooferEqQ, aux2GainDb, aux1GainDb, aux1BassDb,
-        aux1TrebleDb, masterGainDb, antiRumbleFreq, bassBoostDb, aux1Muted, aux2Muted, satelliteHpBypass, phaseInvert,
+        aux1TrebleDb, masterGainDb, antiRumbleFreq, bassBoostDb, aux1DelayMs, aux2DelayMs, aux1Muted, aux2Muted, satelliteHpBypass, phaseInvert,
         useTestTone, antiRumbleActive, wooferSlopeOrder, wooferCurveProfile, routingMode, targetAux1, targetAux2,
         reconfigRequested, modules, dspMutex, updateWooferFilters, updateSubsonicFilter, updateBassPunch,
         updateAux1ToneFilters,
@@ -837,6 +843,7 @@ int main(int argc, char* argv[]) {
         s.wooferEqGainDb = wooferEqGainDb.load(); s.wooferEqFreq = wooferEqFreq.load(); s.wooferEqQ = wooferEqQ.load();
         s.antiRumbleActive = antiRumbleActive.load(); s.antiRumbleFreq = antiRumbleFreq.load();
         s.crossoverFreq = crossoverFreq.load();
+        s.aux1DelayMs = aux1DelayMs.load(); s.aux2DelayMs = aux2DelayMs.load();
         std::lock_guard<std::mutex> lk(dspMutex);
         s.eqEnabled = modules.eqEnabled();
         for (size_t i = 0; i < 10; ++i) s.eqBands[i] = modules.eqBandGain(i);

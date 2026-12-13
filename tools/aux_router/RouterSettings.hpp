@@ -28,6 +28,8 @@ struct RouterSettings {
     float wooferEqGainDb = 6.0f, wooferEqFreq = 75.0f, wooferEqQ = 0.7071f;
     bool antiRumbleActive = true;
     float antiRumbleFreq = 30.0f, crossoverFreq = 100.0f;
+    // Delay of each output in ms; -1 = never set (the router then picks a starting value once).
+    float aux1DelayMs = -1.0f, aux2DelayMs = -1.0f;
 
     bool eqEnabled = true;
     std::array<float, 10> eqBands{};
@@ -118,6 +120,7 @@ private:
             {"wooferEqGainDb", &RouterSettings::wooferEqGainDb}, {"wooferEqFreq", &RouterSettings::wooferEqFreq},
             {"wooferEqQ", &RouterSettings::wooferEqQ}, {"antiRumbleFreq", &RouterSettings::antiRumbleFreq},
             {"crossoverFreq", &RouterSettings::crossoverFreq},
+            {"aux1DelayMs", &RouterSettings::aux1DelayMs}, {"aux2DelayMs", &RouterSettings::aux2DelayMs},
             {"dynamicBassFreq", &RouterSettings::dynamicBassFreq}, {"dynamicBassIntensity", &RouterSettings::dynamicBassIntensity},
             {"compThreshold", &RouterSettings::compThreshold}, {"compRatio", &RouterSettings::compRatio},
             {"compAttack", &RouterSettings::compAttack}, {"compRelease", &RouterSettings::compRelease},
