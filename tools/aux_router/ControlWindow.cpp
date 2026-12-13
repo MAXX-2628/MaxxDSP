@@ -14,6 +14,7 @@ using std::max;
 #include "ControlWindow.hpp"
 #include "Spectrum.hpp"
 #include "UiKit.hpp"
+#include "DropDown.hpp"
 
 #include <array>
 #include <cmath>
@@ -75,6 +76,7 @@ public:
         if (Gdiplus::GdiplusStartup(&gdip_, &gin, nullptr) != Gdiplus::Ok) return 1;
         registerClasses();
         registerKit(GetModuleHandleW(nullptr));
+        registerDrop(GetModuleHandleW(nullptr));
 
         hwnd_ = CreateWindowExW(0, kMainClass, L"MaxxDSP",
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
@@ -101,6 +103,7 @@ public:
                 DispatchMessageW(&msg);
             }
         }
+        FrameClock::get().shutdown();
         Gdiplus::GdiplusShutdown(gdip_);
         return exitCode_;
     }
@@ -196,8 +199,7 @@ private:
         }
     }
     void addCombo(HWND page, int id, const std::vector<std::pair<std::wstring, int>>& items, int x, int y, int w) {
-        HWND cb = make(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 220, id);
-        SetWindowTheme(cb, L"DarkMode_CFD", nullptr);   // dark face and arrow (Windows 10 1903+; harmless before)
+        HWND cb = make(page, kDropClass, L"", WS_TABSTOP, x, y, w, kDropFaceH, id);
         fillCombo(cb, items);
         bindings_.push_back({Binding::Combo, id, cb, nullptr});
     }
@@ -330,8 +332,8 @@ private:
 
         int gy = kBodyTop;
         addGroup(m, L"AUX 1 - Satellites", gx, gy, kSideW, 208);
-        addLabel(m, L"Output", ix, gy + 26, labelW);
-        addCombo(m, kAux1Dev, outs, ix + labelW + 2, gy + 26, iw - labelW - 2);
+        addLabel(m, L"Output", ix, gy + 26, 48);
+        addCombo(m, kAux1Dev, outs, ix + 50, gy + 26, iw - 50);
         addSlider(m, Ctl::Aux1Gain, ix, gy + 62, iw, labelW, L"Gain");
         addSlider(m, Ctl::Aux1Bass, ix, gy + 96, iw, labelW, L"Bass");
         addSlider(m, Ctl::Aux1Treble, ix, gy + 130, iw, labelW, L"Treble");
@@ -340,8 +342,8 @@ private:
 
         gy += 218;
         addGroup(m, L"AUX 2 - Woofer", gx, gy, kSideW, 140, true);
-        addLabel(m, L"Output", ix, gy + 26, labelW);
-        addCombo(m, kAux2Dev, outs, ix + labelW + 2, gy + 26, iw - labelW - 2);
+        addLabel(m, L"Output", ix, gy + 26, 48);
+        addCombo(m, kAux2Dev, outs, ix + 50, gy + 26, iw - 50);
         addSlider(m, Ctl::WooferGain, ix, gy + 62, iw, labelW, L"Gain");
         addCheck(m, Toggle::Aux2Mute, L"Mute", ix, gy + 102, 80);
         addButton(m, kSolo2, L"Solo", ix + 90, gy + 100, 90);
@@ -697,8 +699,7 @@ private:
                 const std::wstring k = cls;
                 const LONG style = static_cast<LONG>(GetWindowLongPtrW(c, GWL_STYLE)) & BS_TYPEMASK;
                 const bool group = k == L"Button" && style == BS_GROUPBOX;
-                const bool combo = k == L"ComboBox";
-                if (!group && !combo) boxes.emplace_back(r, name + " '" + widenBack(txt) + "'");
+                if (!group) boxes.emplace_back(r, name + " '" + widenBack(txt) + "'");
                 const int len = static_cast<int>(wcslen(txt));
                 const bool toggle = k == kToggleClass;
                 if (len == 0 || (k != L"Static" && k != L"Button" && !toggle)) continue;
@@ -785,9 +786,43 @@ private:
             SendMessageW(cb, CB_SETCURSEL, static_cast<WPARAM>(other), 0);
             pump(300);
             expect(static_cast<int>(SendMessageW(cb, CB_GETCURSEL, 0, 0)) == other, "an open dropdown lost the user's highlight to the periodic refresh");
+            // The open animation must run at the display's pace: a frame per refresh, no long gaps.
+            // (170 ms at 60 Hz is ~10 frames; the bounds are loose so a loaded machine does not fail the self-test.)
+            std::printf("DROPDOWN open: %d frames over %.0f ms, longest gap %.1f ms\n", g_dropStats.frames, g_dropStats.spanMs, g_dropStats.maxGapMs);
+            expect(g_dropStats.frames >= 6, "the dropdown opened in fewer than 6 frames: it is not animating smoothly");
+            expect(g_dropStats.maxGapMs < 100.0, "the dropdown animation stalled for over 100 ms");
             SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0);
             pump(200);
             expect(static_cast<int>(SendMessageW(cb, CB_GETCURSEL, 0, 0)) == engineSel, "a closed dropdown did not return to the engine's value");
+            expect(dropOf(cb) && !IsWindowVisible(dropOf(cb)->popup), "the dropdown list stayed on screen after closing");
+
+            // Keyboard: Down + Enter picks the next item and tells the engine; Escape leaves the choice alone.
+            const int orig = snap().routingMode;
+            const int dir = orig >= 4 ? -1 : +1;
+            SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+            pump(250);
+            SendMessageW(cb, WM_KEYDOWN, dir > 0 ? VK_DOWN : VK_UP, 0);
+            SendMessageW(cb, WM_KEYDOWN, VK_RETURN, 0);
+            pump(250);
+            expect(snap().routingMode == orig + dir, "Down + Enter in the open dropdown did not choose the next item");
+            expect(SendMessageW(cb, CB_GETDROPPEDSTATE, 0, 0) == 0, "Enter did not close the dropdown");
+            SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+            pump(250);
+            SendMessageW(cb, WM_KEYDOWN, dir > 0 ? VK_UP : VK_DOWN, 0);
+            SendMessageW(cb, WM_KEYDOWN, VK_ESCAPE, 0);
+            pump(250);
+            expect(snap().routingMode == orig + dir, "Escape in the open dropdown changed the choice");
+            // Mouse: a real click on a row (the face has the pointer captured, so the click arrives on it).
+            SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+            pump(250);
+            if (const DropState* ds = dropOf(cb)) {
+                POINT pt{ds->sx + ds->sw / 2, ds->sy + dropPad() + dropItemH() * 2 + dropItemH() / 2};   // the third row
+                ScreenToClient(cb, &pt);
+                SendMessageW(cb, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+                pump(250);
+                expect(snap().routingMode == 2, "clicking the third row did not choose it");
+            }
+            smokeSelectCombo(kModeCombo, orig);
         }
         // 3. combos and buttons
         for (int m = 0; m < 5; ++m) {
@@ -924,7 +959,45 @@ private:
             const std::wstring f = opt_.shotPath + L"_" + std::to_wstring(t) + L".png";
             if (!savePng(f)) { std::printf("SHOT FAIL: %ls\n", f.c_str()); exitCode_ = 1; }
         }
+        // The open list is its own window, so it is not in PrintWindow's picture: grab it from the screen instead,
+        // once part way through the open animation and once settled.
+        selectTab(0);
+        pump(300);
+        if (HWND cb = findBinding(Binding::Combo, kModeCombo)) {
+            SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+            pump(50);
+            savePngScreen(opt_.shotPath + L"_open_mid.png");
+            pump(400);
+            if (const DropState* ds = dropOf(cb)) {   // point at the fourth row, as a hand would
+                POINT pt{ds->sx + ds->sw / 2, ds->sy + dropPad() + dropItemH() * 3 + dropItemH() / 2};
+                ScreenToClient(cb, &pt);
+                SendMessageW(cb, WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y));
+                pump(300);
+            }
+            savePngScreen(opt_.shotPath + L"_open.png");
+            SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0);
+            pump(300);
+        }
         rc_.setToggle(Toggle::TestTone, false);
+    }
+    // The main window's rectangle plus the room a dropdown list needs below it, taken from the screen (layered windows included).
+    bool savePngScreen(const std::wstring& path) {
+        RECT r;
+        GetWindowRect(hwnd_, &r);
+        const int w = r.right - r.left, h = r.bottom - r.top;
+        HDC sdc = GetDC(nullptr);
+        HDC dc = CreateCompatibleDC(sdc);
+        HBITMAP bmp = CreateCompatibleBitmap(sdc, w, h);
+        HGDIOBJ old = SelectObject(dc, bmp);
+        BitBlt(dc, 0, 0, w, h, sdc, r.left, r.top, SRCCOPY | CAPTUREBLT);
+        SelectObject(dc, old);
+        Gdiplus::Bitmap img(bmp, nullptr);
+        const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+        const bool ok = img.Save(path.c_str(), &png, nullptr) == Gdiplus::Ok;
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(nullptr, sdc);
+        return ok;
     }
 
     // ---- dashboard: logo, four meters, driver chip and the spectrum, drawn off-screen then blitted ----
