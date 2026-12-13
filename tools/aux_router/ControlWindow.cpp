@@ -129,6 +129,7 @@ private:
         kCheckBase = 2000,    // + int(Toggle)
         kModeCombo = 3001, kSlopeCombo, kProfileCombo, kAux1Dev, kAux2Dev, kConvProfileCombo,
         kSolo1 = 3101, kSolo2, kUnmute, kReset, kDynQuick,
+        kClickTest = 3110, kMeasure,
         kEqPresetBase = 3200, // + index into kEqPresets
         kCompPresetBase = 3300, // + index into kCompPresets
         kNudgeDownBase = 4000, kNudgeUpBase = 4100, kResetCtlBase = 4200 // + int(Ctl): the -, + and reset buttons of a slider
@@ -138,6 +139,8 @@ private:
     std::vector<HWND> side_;   // the strip panel's controls (children of the main window)
     std::vector<DeviceInfo> shownDevices_;   // the output list the two device pickers currently show
     HWND draggingSlider_ = nullptr;
+    HWND delayNote_ = nullptr;           // the result line under the output-timing controls
+    std::wstring delayNoteShown_;
     inline static HBRUSH bgBrush_ = nullptr, cardBrush_ = nullptr;   // flat window / panel colours, shared by every control
 
     int px(int v) const { return scaleDpi(v, dpi_); }
@@ -363,6 +366,14 @@ private:
         addCheck(p, Toggle::Phase, L"Invert woofer phase", ix, 178, iw);
         addCheck(p, Toggle::SatHp, L"AUX 1 full range (no high-pass)", ix, 206, iw);
         addCheck(p, Toggle::TestTone, L"Test tone (50 Hz + 800 Hz)", ix, 234, iw);
+
+        // Each output is its own device with its own delay; this lines them up in time (voices smear when they are not).
+        addGroup(p, L"Output timing", gx, 280, gw, 140);
+        addSlider(p, Ctl::Aux1Delay, ix, 306, iw, 110);
+        addSlider(p, Ctl::Aux2Delay, ix, 340, iw, 110);
+        addButton(p, kClickTest, L"Test click", ix, 376, 130);
+        addButton(p, kMeasure, L"Measure", ix + 140, 376, 130);
+        delayNote_ = make(p, L"STATIC", L"", SS_LEFT, ix + 282, 372, iw - 282, 38, -1);   // two lines of result text
     }
     void buildWooferPage(HWND p) {
         const int gx = 6, gw = 700, ix = gx + 12, iw = gw - 24;
@@ -456,6 +467,17 @@ private:
                         EnableWindow(GetDlgItem(GetParent(tb), base + static_cast<int>(c)), want);
                 }
             }
+        }
+        // Output timing: the click button says what it will do, Measure waits for a running measurement, and the
+        // result line follows the engine (kept in delayNoteShown_: it is longer than setText compares).
+        if (HWND b = GetDlgItem(pages_[0], kClickTest)) setText(b, s.delay.clickTestOn ? L"Stop click" : L"Test click");
+        if (HWND b = GetDlgItem(pages_[0], kMeasure)) {
+            const BOOL want = !s.delay.measuring;
+            if ((IsWindowEnabled(b) != FALSE) != (want != FALSE)) EnableWindow(b, want);
+        }
+        if (delayNote_) {
+            const std::wstring note = widen(s.delay.message);
+            if (note != delayNoteShown_) { delayNoteShown_ = note; SetWindowTextW(delayNote_, note.c_str()); }
         }
         for (const auto& b : bindings_) {
             switch (b.kind) {
@@ -568,6 +590,8 @@ private:
                 case kSolo1: rc_.solo(1); break;
                 case kSolo2: rc_.solo(2); break;
                 case kUnmute: rc_.unmuteAll(); break;
+                case kClickTest: rc_.setClickTest(!rc_.status().delay.clickTestOn); refresh(); break;
+                case kMeasure: rc_.startMeasure(); refresh(); break;
                 case kReset:
                     if (opt_.smoke || MessageBoxW(hwnd_, L"Reset every control to its default?", L"MaxxDSP",
                                                   MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -812,6 +836,14 @@ private:
         expect(smokeClick(kUnmute), "Unmute button");
         expect(!snapshotToggle(snap(), Toggle::Aux1Mute) && !snapshotToggle(snap(), Toggle::Aux2Mute), "Unmute all");
 
+        // output timing: Test click starts and stops; Measure is there and answers (the self-test skips the microphone)
+        expect(smokeClick(kClickTest), "Test click button");
+        expect(snap().delay.clickTestOn, "Test click starts");
+        expect(smokeClick(kClickTest), "Test click button (stop)");
+        expect(!snap().delay.clickTestOn, "Test click stops");
+        expect(smokeClick(kMeasure), "Measure button");
+        expect(!snap().delay.message.empty(), "Measure says something");
+
         smokeSetSlider(Ctl::Crossover, sliderMax(Ctl::Crossover) / 2);
         expect(smokeClick(kReset), "Reset button");
         {
@@ -1051,6 +1083,7 @@ private:
     bool isActiveButton(int id) const {
         if (id == kSolo1) return last_.aux2Muted && !last_.aux1Muted;
         if (id == kSolo2) return last_.aux1Muted && !last_.aux2Muted;
+        if (id == kClickTest) return last_.delay.clickTestOn;
         return false;
     }
     void drawButton(const DRAWITEMSTRUCT* di) {

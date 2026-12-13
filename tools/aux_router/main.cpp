@@ -876,7 +876,7 @@ int main(int argc, char* argv[]) {
         std::cout << "Reported output latency: AUX 1 " << l1 << " ms, AUX 2 " << l2 << " ms\n";
         if (const auto align = tools::alignDelays(static_cast<float>(l1), static_cast<float>(l2))) {
             applyAlignment(*align);
-            setDelayMsg("Starting delay set from the devices' reported latency. " + tools::alignmentMessage(*align, false));
+            setDelayMsg(tools::alignmentMessage(*align, false));
         }
     }
 
