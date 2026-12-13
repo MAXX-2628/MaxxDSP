@@ -45,3 +45,30 @@ TEST(IngestDevice, ADedicatedIngestDeviceNeverFeedsBack) {
 TEST(IngestDevice, NoKnownDefaultIsNotAFeedbackLoop) {
     EXPECT_FALSE(wouldFeedBack(false, L"", L"realtek", L"realtek"));
 }
+
+namespace {
+struct Ep { std::wstring id, friendlyName; };
+std::vector<std::wstring> ids(const std::vector<Ep>& v) { std::vector<std::wstring> r; for (auto& e : v) r.push_back(e.id); return r; }
+}
+
+TEST(IngestDevice, MergeShowsANewlyPluggedDevice) {
+    const std::vector<Ep> old{{L"a", L"Speakers"}}, fresh{{L"a", L"Speakers"}, {L"b", L"USB DAC"}};
+    EXPECT_TRUE(ids(mergeDevices(fresh, old, {L"a"})) == (std::vector<std::wstring>{L"a", L"b"}));
+}
+
+TEST(IngestDevice, MergeKeepsAnUnpluggedDeviceThatIsInUse) {
+    const std::vector<Ep> old{{L"a", L"Speakers"}, {L"b", L"USB DAC"}}, fresh{{L"a", L"Speakers"}};
+    EXPECT_TRUE(ids(mergeDevices(fresh, old, {L"a", L"b"})) == (std::vector<std::wstring>{L"a", L"b"}));
+}
+
+TEST(IngestDevice, MergeDropsAnUnpluggedDeviceThatIsNotInUse) {
+    const std::vector<Ep> old{{L"a", L"Speakers"}, {L"b", L"USB DAC"}}, fresh{{L"a", L"Speakers"}};
+    EXPECT_TRUE(ids(mergeDevices(fresh, old, {L"a", L""})) == (std::vector<std::wstring>{L"a"}));
+}
+
+TEST(IngestDevice, PhysicalOutputsExcludeTheIngestDeviceAndSteamMic) {
+    EXPECT_TRUE(isPhysicalOutput(L"a", L"Speakers", L"ingest"));
+    EXPECT_FALSE(isPhysicalOutput(L"ingest", L"MaxxDSP Audio Device", L"ingest"));
+    EXPECT_FALSE(isPhysicalOutput(L"m", L"Steam Streaming Microphone", L""));
+    EXPECT_TRUE(isPhysicalOutput(L"a", L"Speakers", L""));
+}

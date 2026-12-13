@@ -61,6 +61,7 @@ public:
     void unmuteAll() override;
     void reset() override;
     std::vector<DeviceInfo> devices() override { return r_.deviceList; }
+    void setDevices(std::vector<DeviceInfo> d) override { r_.deviceList = std::move(d); }
     void selectDevices(int aux1, int aux2) override;
 
 private:

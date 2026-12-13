@@ -127,10 +127,9 @@ int main(int argc, char* argv[]) {
 
     // 2. Filter out virtual devices to list only physical endpoints
     std::vector<size_t> physicalIndices;
+    const std::wstring ingestId = ingestDeviceIdx != SIZE_MAX ? allDevices[ingestDeviceIdx].id : std::wstring();
     for (size_t i = 0; i < allDevices.size(); ++i) {
-        if (i == ingestDeviceIdx) continue;
-        if (allDevices[i].friendlyName.find(L"Steam Streaming Microphone") != std::wstring::npos) continue;
-        physicalIndices.push_back(i);
+        if (tools::isPhysicalOutput(allDevices[i].id, allDevices[i].friendlyName, ingestId)) physicalIndices.push_back(i);
     }
 
     if (physicalIndices.empty()) {
@@ -849,9 +848,45 @@ int main(int argc, char* argv[]) {
     auto startTime = std::chrono::steady_clock::now();
     bool running = true;
 
+    // Hot-plug: look for outputs that were plugged in or removed and hand the window the new list. Outputs in use
+    // stay in the list even when unplugged, so the chosen indices remain valid.
+    auto rescanDevices = [&]() {
+        const std::wstring a1 = allDevices[aux1RawIdx].id, a2 = allDevices[aux2RawIdx].id;
+        auto fresh = enumerator.enumerateRenderDevices(device::EndpointState::Active);
+        if (fresh.empty()) return;   // a failed enumeration is not "every device was unplugged"
+        auto merged = tools::mergeDevices(fresh, allDevices, {a1, a2, ingestId});
+        bool same = merged.size() == allDevices.size();
+        for (size_t i = 0; same && i < merged.size(); ++i) same = merged[i].id == allDevices[i].id && merged[i].friendlyName == allDevices[i].friendlyName;
+        if (same) return;
+        allDevices = std::move(merged);
+        physicalIndices.clear();
+        for (size_t i = 0; i < allDevices.size(); ++i) {
+            if (tools::isPhysicalOutput(allDevices[i].id, allDevices[i].friendlyName, ingestId)) physicalIndices.push_back(i);
+        }
+        const auto posOf = [&](const std::wstring& id) {   // 1-based position among the physical outputs
+            for (size_t p = 0; p < physicalIndices.size(); ++p) if (allDevices[physicalIndices[p]].id == id) return static_cast<int>(p + 1);
+            return 1;
+        };
+        chosenAux1 = posOf(a1);
+        chosenAux2 = posOf(a2);
+        aux1RawIdx = physicalIndices[chosenAux1 - 1];
+        aux2RawIdx = physicalIndices[chosenAux2 - 1];
+        std::vector<tools::DeviceInfo> list;
+        for (size_t p = 0; p < physicalIndices.size(); ++p) {
+            const auto& dev = allDevices[physicalIndices[p]];
+            list.push_back({static_cast<int>(p + 1), wideToUtf8(dev.friendlyName), dev.id == defaultDev.id});
+        }
+        control.setDevices(std::move(list));
+    };
+    auto nextDeviceScan = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
     // Periodic work shared by the console loop and the window timer: --seconds exit, autosave,
     // output-device switching. Returns false when the router should stop.
     auto tick = [&]() -> bool {
+        if (std::chrono::steady_clock::now() >= nextDeviceScan && !reconfigRequested.load()) {
+            nextDeviceScan = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            rescanDevices();
+        }
         if (runSeconds > 0) {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - startTime).count();
             if (elapsed >= runSeconds) return false;

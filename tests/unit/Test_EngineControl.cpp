@@ -300,3 +300,12 @@ TEST(EngineControl, SelectDevicesValidatesIndices) {
     EXPECT_TRUE(r.reconfig.load());
     EXPECT_EQ(r.target1.load(), 2);
 }
+
+TEST(EngineControl, SetDevicesReplacesTheList) {
+    Rig r({{1, "Speakers", true}});
+    r.ctl.setDevices({{1, "Speakers", true}, {2, "USB DAC", false}});
+    EXPECT_EQ(r.ctl.devices().size(), static_cast<size_t>(2));
+    EXPECT_EQ(r.ctl.devices()[1].name, std::string("USB DAC"));
+    r.ctl.selectDevices(1, 2); // a device that just appeared is selectable
+    EXPECT_TRUE(r.reconfig.load());
+}

@@ -62,6 +62,7 @@ struct RouterControl {
     virtual void unmuteAll() = 0;
     virtual void reset() = 0;
     virtual std::vector<DeviceInfo> devices() = 0;
+    virtual void setDevices(std::vector<DeviceInfo> d) = 0; // hot-plug: the router found a new list; the window follows
     virtual void selectDevices(int aux1, int aux2) = 0; // 1-based; invalid indices are ignored
 };
 

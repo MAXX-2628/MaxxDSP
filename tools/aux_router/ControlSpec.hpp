@@ -113,6 +113,9 @@ inline float valueFromPos(Ctl c, int pos) {
     return clampValue(c, s.min + static_cast<float>(std::clamp(pos, 0, sliderMax(c))) * s.step);
 }
 
+// One slider step up (+1) or down (-1) from v, snapped to the control's grid and held inside its range.
+inline float nudged(Ctl c, float v, int dir) { return valueFromPos(c, sliderPos(c, v) + (dir < 0 ? -1 : 1)); }
+
 struct CompPreset { const char* name; float threshold, ratio, attack, release, makeup; };
 inline constexpr std::array<CompPreset, 3> kCompPresets = {{
     {"Mix Glue", -14.0f, 2.5f, 30.0f, 100.0f, 1.8f},

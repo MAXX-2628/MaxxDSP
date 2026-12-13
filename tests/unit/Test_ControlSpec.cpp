@@ -124,3 +124,17 @@ TEST(ControlSpec, CompPresetsStayInsideRanges) {
         EXPECT_NEAR(clampValue(Ctl::CompMakeup, p.makeup), p.makeup, 1e-6f);
     }
 }
+
+TEST(ControlSpec, NudgeMovesOneStepAndStopsAtTheEnds) {
+    EXPECT_NEAR(nudged(Ctl::Crossover, 100.0f, +1), 101.0f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::Crossover, 100.0f, -1), 99.0f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::Crossover, 400.0f, +1), 400.0f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::Crossover, 30.0f, -1), 30.0f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::MasterGain, 0.0f, +1), 0.5f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::DynBassIntensity, 0.45f, +1), 0.46f, 1e-4f);
+}
+
+TEST(ControlSpec, NudgeSnapsAnOffGridValueAndIgnoresNaN) {
+    EXPECT_NEAR(nudged(Ctl::Crossover, 100.4f, +1), 101.0f, 1e-4f);
+    EXPECT_NEAR(nudged(Ctl::Crossover, std::nanf(""), +1), 101.0f, 1e-4f); // NaN counts as the default (100)
+}

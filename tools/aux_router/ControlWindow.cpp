@@ -26,12 +26,12 @@ constexpr UINT kTimerMs = 50;
 constexpr UINT kSmokeMsg = WM_APP + 1;
 // Layout (client area at 100% scale): a header with the meters, an always-visible strip panel on the left
 // (AUX 1, AUX 2, Master) and four tabs on the right.
-constexpr int kClientW = 960;
+constexpr int kClientW = 1100;
 constexpr int kClientH = 580;
 constexpr int kHeaderH = 56;
 constexpr int kBodyTop = 60;
 constexpr int kMargin = 12;
-constexpr int kSideW = 296;
+constexpr int kSideW = 340;
 constexpr int kTabX = kMargin + kSideW + kMargin;
 constexpr int kTabCount = 4;
 const wchar_t* const kTabNames[kTabCount] = {L"Routing", L"Woofer", L"EQ", L"Effects"};
@@ -97,11 +97,13 @@ private:
         kModeCombo = 3001, kSlopeCombo, kProfileCombo, kAux1Dev, kAux2Dev, kConvProfileCombo,
         kSolo1 = 3101, kSolo2, kUnmute, kReset, kDynQuick,
         kEqPresetBase = 3200, // + index into kEqPresets
-        kCompPresetBase = 3300 // + index into kCompPresets
+        kCompPresetBase = 3300, // + index into kCompPresets
+        kNudgeDownBase = 4000, kNudgeUpBase = 4100, kResetCtlBase = 4200 // + int(Ctl): the -, + and reset buttons of a slider
     };
     struct Binding { enum Kind { Slider, Check, Combo } kind; int id; HWND h; HWND label; };
     std::vector<Binding> bindings_;
     std::vector<HWND> side_;   // the strip panel's controls (children of the main window)
+    std::vector<DeviceInfo> shownDevices_;   // the output list the two device pickers currently show
     HWND draggingSlider_ = nullptr;
     inline static HBRUSH pageBrush_ = nullptr; // the visual-style colour of a tab body, so pages blend in
 
@@ -140,29 +142,66 @@ private:
     }
     // Label + trackbar + value text for one numeric control; the range comes from ControlSpec. `name` replaces the
     // spec's label (the strips use short ones); the value text takes the right-hand 64 px.
+    // Row: label | slider | - + reset | value. The three small buttons nudge one step down/up or restore the default.
     void addSlider(HWND page, Ctl c, int x, int y, int w, int labelW = 116, const wchar_t* name = nullptr) {
         const Spec& s = spec(c);
-        constexpr int kValueW = 64;
+        constexpr int kValueW = 64, kBtnW = 24, kGap = 2;   // 2 px gaps survive DPI rounding
+        constexpr int kBtnBlock = 3 * kBtnW + 2 * kGap;
+        const int sliderW = w - labelW - 3 * kGap - kBtnBlock - kValueW;
         addLabel(page, name ? std::wstring(name) : widen(s.label), x, y, labelW);
-        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + labelW + 2, y,
-                       w - labelW - 4 - kValueW, 24, kSliderBase + static_cast<int>(c));   // 2 px gaps survive DPI rounding
+        HWND tb = make(page, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, x + labelW + kGap, y,
+                       sliderW, 24, kSliderBase + static_cast<int>(c));
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
+        addStepButtons(page, c, x + labelW + 2 * kGap + sliderW, y, kBtnW, kGap);
         HWND val = make(page, L"STATIC", L"", SS_RIGHT | SS_CENTERIMAGE, x + w - kValueW, y, kValueW, 22, -1);
         bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
+    }
+    void addStepButtons(HWND page, Ctl c, int x, int y, int bw, int gap) {
+        const int i = static_cast<int>(c);
+        make(page, L"BUTTON", L"−", BS_PUSHBUTTON, x, y, bw, 22, kNudgeDownBase + i);
+        make(page, L"BUTTON", L"+", BS_PUSHBUTTON, x + bw + gap, y, bw, 22, kNudgeUpBase + i);
+        make(page, L"BUTTON", L"↺", BS_PUSHBUTTON, x + 2 * (bw + gap), y, bw, 22, kResetCtlBase + i);
     }
     void addCheck(HWND page, Toggle t, const wchar_t* text, int x, int y, int w) {
         HWND b = make(page, L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, 22, kCheckBase + static_cast<int>(t));
         bindings_.push_back({Binding::Check, static_cast<int>(t), b, nullptr});
     }
     // items[i] shows items[i].first and carries items[i].second as its data value.
-    void addCombo(HWND page, int id, const std::vector<std::pair<std::wstring, int>>& items, int x, int y, int w) {
-        HWND cb = make(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 220, id);
+    static void fillCombo(HWND cb, const std::vector<std::pair<std::wstring, int>>& items) {
+        SendMessageW(cb, CB_RESETCONTENT, 0, 0);
         for (const auto& it : items) {
             const LRESULT i = SendMessageW(cb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(it.first.c_str()));
             SendMessageW(cb, CB_SETITEMDATA, static_cast<WPARAM>(i), it.second);
         }
+    }
+    void addCombo(HWND page, int id, const std::vector<std::pair<std::wstring, int>>& items, int x, int y, int w) {
+        HWND cb = make(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 220, id);
+        fillCombo(cb, items);
         bindings_.push_back({Binding::Combo, id, cb, nullptr});
+    }
+    static std::vector<std::pair<std::wstring, int>> deviceItems(const std::vector<DeviceInfo>& devs) {
+        std::vector<std::pair<std::wstring, int>> outs;
+        for (const auto& d : devs) outs.emplace_back(widen(d.name) + (d.isDefault ? L" (default)" : L""), d.idx);
+        return outs;
+    }
+    static bool sameDevices(const std::vector<DeviceInfo>& a, const std::vector<DeviceInfo>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i].idx != b[i].idx || a[i].name != b[i].name || a[i].isDefault != b[i].isDefault) return false;
+        return true;
+    }
+    // The router re-scans for plugged / unplugged outputs; follow its list without a restart. An open dropdown is
+    // left alone (changing its items under the user's mouse is what makes it hard to pick) and is updated once closed.
+    void syncDevices() {
+        const auto now = rc_.devices();
+        if (sameDevices(now, shownDevices_)) return;
+        const HWND c1 = findBinding(Binding::Combo, kAux1Dev), c2 = findBinding(Binding::Combo, kAux2Dev);
+        if (!c1 || !c2 || SendMessageW(c1, CB_GETDROPPEDSTATE, 0, 0) || SendMessageW(c2, CB_GETDROPPEDSTATE, 0, 0)) return;
+        const auto items = deviceItems(now);
+        fillCombo(c1, items);
+        fillCombo(c2, items);
+        shownDevices_ = now;
     }
     HWND addButton(HWND page, int id, const wchar_t* text, int x, int y, int w) {
         return make(page, L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y, w, 26, id);
@@ -179,6 +218,7 @@ private:
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELPARAM(0, sliderMax(c)));
         SendMessageW(tb, TBM_SETPAGESIZE, 0, std::max(1, sliderMax(c) / 10));
         make(page, L"STATIC", widen(s.label).c_str(), SS_CENTER, x, y + h - 22, 58, 20, -1);
+        addStepButtons(page, c, x, y + h + 2, 18, 2);
         bindings_.push_back({Binding::Slider, static_cast<int>(c), tb, val});
     }
 
@@ -268,8 +308,8 @@ private:
     void buildStripPanel() {
         const HWND m = hwnd_;
         const int gx = kMargin, ix = gx + 12, iw = kSideW - 24, labelW = 56;
-        std::vector<std::pair<std::wstring, int>> outs;
-        for (const auto& d : rc_.devices()) outs.emplace_back(widen(d.name) + (d.isDefault ? L" (default)" : L""), d.idx);
+        shownDevices_ = rc_.devices();
+        const auto outs = deviceItems(shownDevices_);
 
         int gy = kBodyTop;
         addGroup(m, L"AUX 1 - Satellites", gx, gy, kSideW, 208);
@@ -292,12 +332,12 @@ private:
         gy += 150;
         addGroup(m, L"Master", gx, gy, kSideW, 104);
         addSlider(m, Ctl::MasterGain, ix, gy + 26, iw, labelW, L"Gain");
-        addButton(m, kUnmute, L"Unmute all", ix, gy + 64, 120);
-        addButton(m, kReset, L"Reset defaults", ix + 130, gy + 64, 134);
+        addButton(m, kUnmute, L"Unmute all", ix, gy + 64, 130);
+        addButton(m, kReset, L"Reset defaults", ix + 140, gy + 64, 150);
     }
 
     void buildRoutingPage(HWND p) {
-        const int gx = 6, gw = 600, ix = gx + 12, iw = gw - 24;
+        const int gx = 6, gw = 700, ix = gx + 12, iw = gw - 24;
         addGroup(p, L"Split", gx, 6, gw, 136);
         addLabel(p, L"Mode", ix, 32, 110);
         addCombo(p, kModeCombo, {{L"Dual split (AUX 1 highs, AUX 2 bass)", 0}, {L"Split stereo (L highs, R bass)", 1},
@@ -313,7 +353,7 @@ private:
         addCheck(p, Toggle::TestTone, L"Test tone (50 Hz + 800 Hz)", ix, 234, iw);
     }
     void buildWooferPage(HWND p) {
-        const int gx = 6, gw = 600, ix = gx + 12, iw = gw - 24;
+        const int gx = 6, gw = 700, ix = gx + 12, iw = gw - 24;
         addGroup(p, L"Woofer voicing", gx, 6, gw, 202);
         addLabel(p, L"Woofer curve", ix, 32, 110);
         addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
@@ -332,14 +372,14 @@ private:
         addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 10, 300);
         int x = 12;
         for (size_t i = 0; i < std::size(kEqPresets); ++i) {
-            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 40, 112);
-            x += 118;
+            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 40, 120);
+            x += 126;
         }
-        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 12 + static_cast<int>(b) * 60, 84, 350);
+        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 12 + static_cast<int>(b) * 66, 84, 330);
     }
     // Dynamic Bass, Compressor and Convolver side by side: each box carries its own enable checkbox.
     void buildEffectsPage(HWND p) {
-        const int cx = 6, cw = 330, cix = cx + 12, ciw = cw - 24;   // left column: Compressor
+        const int cx = 6, cw = 360, cix = cx + 12, ciw = cw - 24;   // left column: Compressor
         addGroup(p, L"Compressor", cx, 6, cw, 272);
         addCheck(p, Toggle::Comp, L"Compressor enabled", cix, 28, ciw);
         int y = 62;
@@ -349,10 +389,10 @@ private:
         }
         for (size_t i = 0; i < kCompPresets.size(); ++i) {
             addButton(p, kCompPresetBase + static_cast<int>(i), widen(kCompPresets[i].name).c_str(),
-                      cix + static_cast<int>(i) * 104, y + 6, 98);
+                      cix + static_cast<int>(i) * 114, y + 6, 108);
         }
 
-        const int rx = 346, rw = 260, rix = rx + 12, riw = rw - 24;   // right column: Dynamic Bass, Convolver
+        const int rx = 376, rw = 326, rix = rx + 12, riw = rw - 24;   // right column: Dynamic Bass, Convolver
         addGroup(p, L"Dynamic Bass", rx, 6, rw, 168);
         addCheck(p, Toggle::DynBass, L"Dynamic Bass enabled", rix, 28, riw);
         addSlider(p, Ctl::DynBassFreq, rix, 62, riw, 64);
@@ -374,6 +414,7 @@ private:
     }
 
     void refresh() {
+        syncDevices();
         last_ = rc_.status();
         refreshControls(last_);
         RECT h{0, 0, px(kClientW), px(kHeaderH)};
@@ -386,7 +427,11 @@ private:
         for (Ctl c : {Ctl::WooferEqGain, Ctl::WooferEqFreq, Ctl::WooferEqQ}) {
             if (HWND tb = findControl(c)) {
                 const BOOL want = s.wooferProfile != 0;
-                if ((IsWindowEnabled(tb) != FALSE) != (want != FALSE)) EnableWindow(tb, want);
+                if ((IsWindowEnabled(tb) != FALSE) != (want != FALSE)) {
+                    EnableWindow(tb, want);
+                    for (int base : {kNudgeDownBase, kNudgeUpBase, kResetCtlBase})
+                        EnableWindow(GetDlgItem(GetParent(tb), base + static_cast<int>(c)), want);
+                }
             }
         }
         for (const auto& b : bindings_) {
@@ -408,6 +453,8 @@ private:
                     break;
                 }
                 case Binding::Combo: {
+                    // While the list is open the highlight is the user's; resetting it every 50 ms made picking hard.
+                    if (SendMessageW(b.h, CB_GETDROPPEDSTATE, 0, 0)) break;
                     const int want = comboWanted(b.id, s);
                     if (want < 0) break;
                     const int n = static_cast<int>(SendMessageW(b.h, CB_GETCOUNT, 0, 0));
@@ -460,6 +507,17 @@ private:
     }
     void onCommand(WPARAM w, LPARAM l) {
         const int id = LOWORD(w), code = HIWORD(w);
+        if (code == BN_CLICKED && id >= kNudgeDownBase && id < kResetCtlBase + static_cast<int>(Ctl::Count)) {
+            const int base = id >= kResetCtlBase ? kResetCtlBase : (id >= kNudgeUpBase ? kNudgeUpBase : kNudgeDownBase);
+            const int ci = id - base;
+            if (ci >= 0 && ci < static_cast<int>(Ctl::Count)) {
+                const Ctl c = static_cast<Ctl>(ci);
+                if (base == kResetCtlBase) rc_.setValue(c, spec(c).def);
+                else rc_.setValue(c, nudged(c, snapshotValue(rc_.status(), c), base == kNudgeUpBase ? +1 : -1));
+                refresh();
+            }
+            return;
+        }
         if (id >= kCheckBase && id < kCheckBase + static_cast<int>(Toggle::Count) && code == BN_CLICKED) {
             rc_.setToggle(static_cast<Toggle>(id - kCheckBase), SendMessageW(reinterpret_cast<HWND>(l), BM_GETCHECK, 0, 0) == BST_CHECKED);
             return;
@@ -597,7 +655,7 @@ private:
                 SIZE sz{};
                 GetTextExtentPoint32W(dc, txt, len, &sz);
                 const bool box = k == L"Button" && (style == BS_AUTOCHECKBOX || style == BS_CHECKBOX);
-                const int pad = k == L"Static" ? 0 : (box ? px(22) : px(16));
+                const int pad = k == L"Static" ? 0 : (box ? px(22) : (len <= 2 ? px(6) : px(16)));   // 1-2 glyph buttons: - + reset
                 expect(sz.cx + pad <= r.right - r.left, name + " text '" + std::string(widenBack(txt)) + "' does not fit");
             }
             for (size_t a = 0; a < boxes.size(); ++a)
@@ -653,6 +711,34 @@ private:
             SendMessageW(cb, BM_CLICK, 0, 0);
             expect(snapshotToggle(snap(), t) == before, "checkbox " + std::to_string(i) + " did not flip back");
             touch(Binding::Check, i);
+        }
+        // 2b. every slider's -, + and reset buttons
+        for (int i = 0; i < static_cast<int>(Ctl::Count); ++i) {
+            const Ctl c = static_cast<Ctl>(i);
+            const Spec& s = spec(c);
+            const std::string nm = s.label;
+            smokeSetSlider(c, sliderMax(c) / 2);
+            const float v0 = snapshotValue(snap(), c);
+            expect(smokeClick(kNudgeUpBase + i), "no + button for " + nm);
+            expect(closeTo(snapshotValue(snap(), c), nudged(c, v0, +1), s.step * 0.01f + 1e-5f), "+ did not raise " + nm + " by one step");
+            expect(smokeClick(kNudgeDownBase + i), "no - button for " + nm);
+            expect(closeTo(snapshotValue(snap(), c), v0, s.step * 0.01f + 1e-5f), "- did not lower " + nm + " by one step");
+            expect(smokeClick(kResetCtlBase + i), "no reset button for " + nm);
+            expect(closeTo(snapshotValue(snap(), c), clampValue(c, s.def), s.step * 0.5f), "reset did not restore the default of " + nm);
+        }
+        // An open dropdown keeps the user's highlight: the 50 ms refresh used to snap it back to the engine's value.
+        {
+            HWND cb = findBinding(Binding::Combo, kModeCombo);
+            refresh();
+            const int engineSel = static_cast<int>(SendMessageW(cb, CB_GETCURSEL, 0, 0));
+            const int other = engineSel == 3 ? 2 : 3;
+            SendMessageW(cb, CB_SHOWDROPDOWN, TRUE, 0);
+            SendMessageW(cb, CB_SETCURSEL, static_cast<WPARAM>(other), 0);
+            pump(300);
+            expect(static_cast<int>(SendMessageW(cb, CB_GETCURSEL, 0, 0)) == other, "an open dropdown lost the user's highlight to the periodic refresh");
+            SendMessageW(cb, CB_SHOWDROPDOWN, FALSE, 0);
+            pump(200);
+            expect(static_cast<int>(SendMessageW(cb, CB_GETCURSEL, 0, 0)) == engineSel, "a closed dropdown did not return to the engine's value");
         }
         // 3. combos and buttons
         for (int m = 0; m < 5; ++m) {
@@ -719,6 +805,20 @@ private:
             expect(smokeSelectCombo(kAux1Dev, d) && smokeSelectCombo(kAux2Dev, d), "device combos hold the device");
             pump(1500);
             expect(snap().aux1Idx == d && snap().aux2Idx == d, "device selection did not reach the engine");
+        }
+        // hot-plug: a device the router discovers shows up in both pickers without a restart, and goes again
+        {
+            const auto before = rc_.devices();
+            auto more = before;
+            more.push_back({static_cast<int>(before.size()) + 1, "Smoke USB DAC", false});
+            rc_.setDevices(more);
+            pump(200);
+            const size_t want = more.size();
+            expect(static_cast<size_t>(SendMessageW(findBinding(Binding::Combo, kAux1Dev), CB_GETCOUNT, 0, 0)) == want, "a plugged-in device is missing from the AUX 1 list");
+            expect(static_cast<size_t>(SendMessageW(findBinding(Binding::Combo, kAux2Dev), CB_GETCOUNT, 0, 0)) == want, "a plugged-in device is missing from the AUX 2 list");
+            rc_.setDevices(before);
+            pump(200);
+            expect(static_cast<size_t>(SendMessageW(findBinding(Binding::Combo, kAux1Dev), CB_GETCOUNT, 0, 0)) == before.size(), "an unplugged device stayed in the AUX 1 list");
         }
         // every control the window built was exercised by the steps above
         for (const auto& b : bindings_) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cwctype>
@@ -38,6 +39,26 @@ inline bool wouldFeedBack(bool haveDedicatedIngest, const std::wstring& captured
                           const std::wstring& aux1Id, const std::wstring& aux2Id) {
     if (haveDedicatedIngest || capturedDefaultId.empty()) return false;
     return aux1Id == capturedDefaultId || aux2Id == capturedDefaultId;
+}
+
+// A selectable output: not the ingest (virtual) device and not Steam's virtual microphone.
+inline bool isPhysicalOutput(const std::wstring& id, const std::wstring& name, const std::wstring& ingestId) {
+    return id != ingestId && name.find(L"Steam Streaming Microphone") == std::wstring::npos;
+}
+
+// The device list after a hot-plug: the fresh enumeration, plus any device in `inUseIds` that has since vanished
+// (an output that is running must stay addressable). `D` has a wstring member `id`.
+template <class D>
+std::vector<D> mergeDevices(const std::vector<D>& fresh, const std::vector<D>& old, const std::vector<std::wstring>& inUseIds) {
+    std::vector<D> out = fresh;
+    for (const auto& id : inUseIds) {
+        if (id.empty()) continue;
+        const auto same = [&](const D& d) { return d.id == id; };
+        if (std::any_of(out.begin(), out.end(), same)) continue;
+        const auto it = std::find_if(old.begin(), old.end(), same);
+        if (it != old.end()) out.push_back(*it);
+    }
+    return out;
 }
 
 } // namespace maxxdsp::tools
