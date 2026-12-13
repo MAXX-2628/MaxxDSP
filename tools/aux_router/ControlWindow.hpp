@@ -3,12 +3,14 @@
 #include "RouterControl.hpp"
 
 #include <functional>
+#include <string>
 
 namespace maxxdsp::tools {
 
 struct WindowOptions {
     bool smoke = false;   // drive every control through window messages, then close (exit code = failures > 0)
     int dpiOverride = 0;  // 0 = use the monitor's DPI
+    std::wstring shotPath; // developer check: with the test tone running, save one PNG per tab (<path>_<tab>.png), then close
     std::function<void()> onEndSession; // Windows is logging off / shutting down: save and restore, then return fast
 };
 

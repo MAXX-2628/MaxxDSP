@@ -167,6 +167,8 @@ target_link_libraries(maxxdsp_aux_router PRIVATE
     uxtheme
     user32
     gdi32
+    gdiplus
+    dwmapi
 )
 set_project_warnings(maxxdsp_aux_router)
 
@@ -196,6 +198,7 @@ add_executable(maxxdsp_tests
     tests/unit/Test_ControlSpec.cpp
     tests/unit/Test_EngineControl.cpp
     tests/unit/Test_IngestDevice.cpp
+    tests/unit/Test_Spectrum.cpp
     tests/unit/Test_DefaultDeviceGuard.cpp
     tests/unit/Test_ToneDetect.cpp
     tools/aux_router/EngineControl.cpp

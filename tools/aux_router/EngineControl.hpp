@@ -3,6 +3,7 @@
 #include "RouterControl.hpp"
 #include "../../src/routing/ModuleChain.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -43,6 +44,8 @@ struct EngineRefs {
     std::function<int()> chosenAux1, chosenAux2;
     std::vector<DeviceInfo> deviceList;
     std::function<bool()> driverInstalled; // optional; empty = not installed
+    std::function<void(float*, size_t)> readInput;   // optional: the newest n input samples (mono), for the spectrum
+    float sampleRate = 48000.0f;
 };
 
 class EngineControl final : public RouterControl {
@@ -62,6 +65,10 @@ public:
     void reset() override;
     std::vector<DeviceInfo> devices() override { return r_.deviceList; }
     void setDevices(std::vector<DeviceInfo> d) override { r_.deviceList = std::move(d); }
+    void recentInput(float* dst, size_t n) override {
+        if (r_.readInput) r_.readInput(dst, n);
+        else std::fill(dst, dst + n, 0.0f);
+    }
     void selectDevices(int aux1, int aux2) override;
 
 private:

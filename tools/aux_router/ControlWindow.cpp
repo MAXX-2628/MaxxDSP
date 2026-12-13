@@ -1,17 +1,25 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <objidl.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <uxtheme.h>
-#include <vsstyle.h>
-
-#include "ControlWindow.hpp"
 
 #include <algorithm>
+using std::min;   // GDI+ headers call min/max unqualified
+using std::max;
+#include <gdiplus.h>
+
+#include "ControlWindow.hpp"
+#include "Spectrum.hpp"
+#include "UiKit.hpp"
+
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -19,20 +27,27 @@ namespace maxxdsp::tools {
 
 namespace {
 
+using namespace ui;
+
 constexpr wchar_t kMainClass[] = L"MaxxDspControlWindow";
 constexpr wchar_t kPageClass[] = L"MaxxDspControlPage";
 constexpr UINT_PTR kTimerId = 1;
-constexpr UINT kTimerMs = 50;
+constexpr UINT kTimerMs = 33;   // ~30 frames a second for the spectrum
 constexpr UINT kSmokeMsg = WM_APP + 1;
-// Layout (client area at 100% scale): a header with the meters, an always-visible strip panel on the left
-// (AUX 1, AUX 2, Master) and four tabs on the right.
+constexpr UINT kShotMsg = WM_APP + 2;
+// Layout (client area at 100% scale): a dashboard on top (header row with the meters, then the spectrum),
+// an always-visible strip panel on the left (AUX 1, AUX 2, Master) and four tabs on the right.
 constexpr int kClientW = 1100;
-constexpr int kClientH = 580;
-constexpr int kHeaderH = 56;
-constexpr int kBodyTop = 60;
+constexpr int kClientH = 672;
+constexpr int kHeaderH = 44;      // logo, meters, driver chip
+constexpr int kVizY = 48, kVizH = 124;
+constexpr int kBodyTop = 184;
+constexpr int kTabStripH = 34;
 constexpr int kMargin = 12;
 constexpr int kSideW = 340;
 constexpr int kTabX = kMargin + kSideW + kMargin;
+constexpr int kPageY = kBodyTop + kTabStripH + 8;
+constexpr int kTabsId = 5000;
 constexpr int kTabCount = 4;
 const wchar_t* const kTabNames[kTabCount] = {L"Routing", L"Woofer", L"EQ", L"Effects"};
 
@@ -56,18 +71,28 @@ public:
     int run() {
         INITCOMMONCONTROLSEX icc{sizeof icc, ICC_BAR_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES};
         InitCommonControlsEx(&icc);
+        Gdiplus::GdiplusStartupInput gin;
+        if (Gdiplus::GdiplusStartup(&gdip_, &gin, nullptr) != Gdiplus::Ok) return 1;
         registerClasses();
+        registerKit(GetModuleHandleW(nullptr));
 
         hwnd_ = CreateWindowExW(0, kMainClass, L"MaxxDSP",
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr,
                                 GetModuleHandleW(nullptr), this);
-        if (!hwnd_) return 1;
+        if (!hwnd_) { Gdiplus::GdiplusShutdown(gdip_); return 1; }
+        // Dark title bar (Windows 10 2004+ / 11); older Windows ignores these and keeps its light one.
+        const BOOL dark = TRUE;
+        DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof dark);
+        const COLORREF capCol = kBg, capText = kText;
+        DwmSetWindowAttribute(hwnd_, 35, &capCol, sizeof capCol);
+        DwmSetWindowAttribute(hwnd_, 36, &capText, sizeof capText);
         applyDpi(currentDpi());
         ShowWindow(hwnd_, SW_SHOWNORMAL);
         UpdateWindow(hwnd_);
         SetTimer(hwnd_, kTimerId, kTimerMs, nullptr);
         if (opt_.smoke) PostMessageW(hwnd_, kSmokeMsg, 0, 0);
+        if (!opt_.shotPath.empty()) PostMessageW(hwnd_, kShotMsg, 0, 0);
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -76,10 +101,18 @@ public:
                 DispatchMessageW(&msg);
             }
         }
+        Gdiplus::GdiplusShutdown(gdip_);
         return exitCode_;
     }
 
 private:
+    ULONG_PTR gdip_ = 0;
+    SpectrumAnalyzer analyzer_;
+    std::vector<float> inBuf_ = std::vector<float>(kFftSize);
+    // A rounded panel drawn behind the controls of one parent window (the main window or a tab page).
+    struct Card { HWND parent; RECT r; std::wstring title; bool violet; };
+    std::vector<Card> cards_;
+    HWND hover_ = nullptr;   // the owner-drawn button under the mouse
     RouterControl& rc_;
     std::function<bool()> tick_;
     WindowOptions opt_;
@@ -105,24 +138,7 @@ private:
     std::vector<HWND> side_;   // the strip panel's controls (children of the main window)
     std::vector<DeviceInfo> shownDevices_;   // the output list the two device pickers currently show
     HWND draggingSlider_ = nullptr;
-    inline static HBRUSH pageBrush_ = nullptr; // the visual-style colour of a tab body, so pages blend in
-
-    void makePageBrush() {
-        if (pageBrush_) { DeleteObject(pageBrush_); pageBrush_ = nullptr; }
-        HTHEME th = OpenThemeData(tab_, L"TAB");
-        if (!th) return;
-        HDC sdc = GetDC(hwnd_);
-        HDC mem = CreateCompatibleDC(sdc);
-        HBITMAP bm = CreateCompatibleBitmap(sdc, 40, 40);
-        HGDIOBJ old = SelectObject(mem, bm);
-        RECT r{0, 0, 40, 40};
-        if (SUCCEEDED(DrawThemeBackground(th, mem, TABP_BODY, 0, &r, nullptr))) pageBrush_ = CreateSolidBrush(GetPixel(mem, 20, 20));
-        SelectObject(mem, old);
-        DeleteObject(bm);
-        DeleteDC(mem);
-        ReleaseDC(hwnd_, sdc);
-        CloseThemeData(th);
-    }
+    inline static HBRUSH bgBrush_ = nullptr, cardBrush_ = nullptr;   // flat window / panel colours, shared by every control
 
     int px(int v) const { return scaleDpi(v, dpi_); }
 
@@ -136,9 +152,10 @@ private:
     void addLabel(HWND page, const std::wstring& text, int x, int y, int w) {
         make(page, L"STATIC", text.c_str(), SS_LEFT | SS_CENTERIMAGE, x, y, w, 22, -1);
     }
-    // A titled frame; create it before the controls that sit inside it.
-    void addGroup(HWND page, const wchar_t* title, int x, int y, int w, int h) {
-        make(page, L"BUTTON", title, BS_GROUPBOX | WS_CLIPSIBLINGS, x, y, w, h, -1);
+    // A titled panel behind the controls placed inside it (drawn by the parent window; not a control).
+    // `violet` tints the title marker for the woofer side of the signal path.
+    void addGroup(HWND page, const wchar_t* title, int x, int y, int w, int h, bool violet = false) {
+        cards_.push_back({page, RECT{px(x), px(y), px(x + w), px(y + h)}, title, violet});
     }
     // Label + trackbar + value text for one numeric control; the range comes from ControlSpec. `name` replaces the
     // spec's label (the strips use short ones); the value text takes the right-hand 64 px.
@@ -159,12 +176,12 @@ private:
     }
     void addStepButtons(HWND page, Ctl c, int x, int y, int bw, int gap) {
         const int i = static_cast<int>(c);
-        make(page, L"BUTTON", L"−", BS_PUSHBUTTON, x, y, bw, 22, kNudgeDownBase + i);
-        make(page, L"BUTTON", L"+", BS_PUSHBUTTON, x + bw + gap, y, bw, 22, kNudgeUpBase + i);
-        make(page, L"BUTTON", L"↺", BS_PUSHBUTTON, x + 2 * (bw + gap), y, bw, 22, kResetCtlBase + i);
+        make(page, L"BUTTON", L"−", BS_OWNERDRAW, x, y, bw, 22, kNudgeDownBase + i);
+        make(page, L"BUTTON", L"+", BS_OWNERDRAW, x + bw + gap, y, bw, 22, kNudgeUpBase + i);
+        make(page, L"BUTTON", L"↺", BS_OWNERDRAW, x + 2 * (bw + gap), y, bw, 22, kResetCtlBase + i);
     }
     void addCheck(HWND page, Toggle t, const wchar_t* text, int x, int y, int w) {
-        HWND b = make(page, L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, 22, kCheckBase + static_cast<int>(t));
+        HWND b = make(page, kToggleClass, text, WS_TABSTOP, x, y, w, 24, kCheckBase + static_cast<int>(t));
         bindings_.push_back({Binding::Check, static_cast<int>(t), b, nullptr});
     }
     // items[i] shows items[i].first and carries items[i].second as its data value.
@@ -177,6 +194,7 @@ private:
     }
     void addCombo(HWND page, int id, const std::vector<std::pair<std::wstring, int>>& items, int x, int y, int w) {
         HWND cb = make(page, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x, y, w, 220, id);
+        SetWindowTheme(cb, L"DarkMode_CFD", nullptr);   // dark face and arrow (Windows 10 1903+; harmless before)
         fillCombo(cb, items);
         bindings_.push_back({Binding::Combo, id, cb, nullptr});
     }
@@ -204,7 +222,7 @@ private:
         shownDevices_ = now;
     }
     HWND addButton(HWND page, int id, const wchar_t* text, int x, int y, int w) {
-        return make(page, L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y, w, 26, id);
+        return make(page, L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, x, y, w, 28, id);
     }
 
     static bool isVertical(HWND tb) { return (GetWindowLongPtrW(tb, GWL_STYLE) & TBS_VERT) != 0; }
@@ -236,14 +254,14 @@ private:
         wc.lpfnWndProc = &Win::mainProc;
         wc.hInstance = hi;
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_BTNFACE + 1));
+        wc.hbrBackground = nullptr;   // painted in WM_ERASEBKGND
         wc.lpszClassName = kMainClass;
         RegisterClassExW(&wc);
         WNDCLASSEXW pc{sizeof pc};
         pc.lpfnWndProc = &Win::pageProc;
         pc.hInstance = hi;
         pc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        pc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
+        pc.hbrBackground = nullptr;
         pc.lpszClassName = kPageClass;
         RegisterClassExW(&pc);
     }
@@ -251,6 +269,7 @@ private:
     // (Re)builds fonts, window size and every child control for the given DPI.
     void applyDpi(int dpi) {
         dpi_ = std::max(96, dpi);
+        g_dpi = dpi_;
         if (font_) DeleteObject(font_);
         NONCLIENTMETRICSW ncm{sizeof ncm};
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0, static_cast<UINT>(dpi_));
@@ -266,32 +285,25 @@ private:
     void buildLayout() {
         const int sel = tab_ ? TabCtrl_GetCurSel(tab_) : 0;
         bindings_.clear();
+        cards_.clear();
         draggingSlider_ = nullptr;
+        hover_ = nullptr;
         for (HWND p : pages_) if (p) DestroyWindow(p);
         for (HWND c : side_) DestroyWindow(c);
         side_.clear();
         if (tab_) DestroyWindow(tab_);
         pages_.fill(nullptr);
+        if (!bgBrush_) { bgBrush_ = CreateSolidBrush(kBg); cardBrush_ = CreateSolidBrush(kCard); }
 
         buildStripPanel();
-        tab_ = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP,
-                               px(kTabX), px(kBodyTop), px(kClientW - kTabX - kMargin), px(kClientH - kBodyTop - kMargin),
-                               hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(tab_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-        for (int i = 0; i < kTabCount; ++i) {
-            TCITEMW item{};
-            item.mask = TCIF_TEXT;
-            item.pszText = const_cast<wchar_t*>(kTabNames[i]);
-            SendMessageW(tab_, TCM_INSERTITEMW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&item));
-        }
-        makePageBrush();
-        RECT body{};
-        GetWindowRect(tab_, &body);
-        MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&body), 2);
-        TabCtrl_AdjustRect(tab_, FALSE, &body);
+        const std::vector<std::wstring> names(std::begin(kTabNames), std::end(kTabNames));
+        tab_ = CreateWindowExW(0, kTabsClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(kTabX), px(kBodyTop),
+                               px(2 * kTabPad + kTabCount * kTabPillW + 2), px(kTabStripH), hwnd_,
+                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(kTabsId)), GetModuleHandleW(nullptr),
+                               const_cast<std::vector<std::wstring>*>(&names));
         for (int i = 0; i < kTabCount; ++i) {
             pages_[static_cast<size_t>(i)] = CreateWindowExW(WS_EX_CONTROLPARENT, kPageClass, L"", WS_CHILD | WS_CLIPCHILDREN,
-                                           body.left, body.top, body.right - body.left, body.bottom - body.top,
+                                           px(kTabX), px(kPageY), px(kClientW - kTabX - kMargin), px(kClientH - kPageY - kMargin),
                                            hwnd_, nullptr, GetModuleHandleW(nullptr), this);
         }
         buildRoutingPage(pages_[0]);
@@ -322,7 +334,7 @@ private:
         addButton(m, kSolo1, L"Solo", ix + 90, gy + 166, 90);
 
         gy += 218;
-        addGroup(m, L"AUX 2 - Woofer", gx, gy, kSideW, 140);
+        addGroup(m, L"AUX 2 - Woofer", gx, gy, kSideW, 140, true);
         addLabel(m, L"Output", ix, gy + 26, labelW);
         addCombo(m, kAux2Dev, outs, ix + labelW + 2, gy + 26, iw - labelW - 2);
         addSlider(m, Ctl::WooferGain, ix, gy + 62, iw, labelW, L"Gain");
@@ -354,7 +366,7 @@ private:
     }
     void buildWooferPage(HWND p) {
         const int gx = 6, gw = 700, ix = gx + 12, iw = gw - 24;
-        addGroup(p, L"Woofer voicing", gx, 6, gw, 202);
+        addGroup(p, L"Woofer voicing", gx, 6, gw, 202, true);
         addLabel(p, L"Woofer curve", ix, 32, 110);
         addCombo(p, kProfileCombo, {{L"Harman Cinema", 1}, {L"Punch Slam", 2}, {L"Deep Sub 808", 3}, {L"Studio Flat", 0}, {L"Custom", 4}},
                  ix + 112, 32, 220);
@@ -363,19 +375,20 @@ private:
         addSlider(p, Ctl::WooferEqQ, ix, 136, iw, 110);
         addSlider(p, Ctl::WooferKneeQ, ix, 170, iw, 110);
 
-        addGroup(p, L"Punch and protection", gx, 218, gw, 132);
+        addGroup(p, L"Punch and protection", gx, 218, gw, 132, true);
         addSlider(p, Ctl::BassBoost, ix, 244, iw, 110);
         addCheck(p, Toggle::AntiRumble, L"Anti-rumble high-pass on the woofer", ix, 278, iw);
         addSlider(p, Ctl::AntiRumbleFreq, ix, 308, iw, 110);
     }
     void buildEqPage(HWND p) {
-        addCheck(p, Toggle::Eq, L"Equalizer enabled", 12, 10, 300);
-        int x = 12;
+        addGroup(p, L"Equalizer - 10 band", 6, 6, 700, 424);
+        addCheck(p, Toggle::Eq, L"Equalizer enabled", 18, 32, 300);
+        int x = 18;
         for (size_t i = 0; i < std::size(kEqPresets); ++i) {
-            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 40, 120);
+            addButton(p, kEqPresetBase + static_cast<int>(i), kEqPresets[i].name, x, 66, 120);
             x += 126;
         }
-        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 12 + static_cast<int>(b) * 66, 84, 330);
+        for (size_t b = 0; b < 10; ++b) addVerticalSlider(p, eqBand(b), 18 + static_cast<int>(b) * 66, 108, 288);
     }
     // Dynamic Bass, Compressor and Convolver side by side: each box carries its own enable checkbox.
     void buildEffectsPage(HWND p) {
@@ -417,8 +430,18 @@ private:
         syncDevices();
         last_ = rc_.status();
         refreshControls(last_);
-        RECT h{0, 0, px(kClientW), px(kHeaderH)};
+        invalidateDashboard();
+    }
+    void invalidateDashboard() {
+        const RECT h{0, 0, px(kClientW), px(kBodyTop - 4)};
         InvalidateRect(hwnd_, &h, FALSE);
+    }
+    // One frame of the spectrum: read the newest input, analyse, repaint the dashboard.
+    void updateSpectrum() {
+        rc_.recentInput(inBuf_.data(), kFftSize);
+        analyzer_.setSampleRate(last_.sampleRate);
+        analyzer_.process(inBuf_.data());
+        invalidateDashboard();
     }
     // Copies engine state into the controls. Never calls the engine, so it cannot feed back; a slider that
     // is being dragged keeps the user's position.
@@ -651,11 +674,11 @@ private:
                 const bool combo = k == L"ComboBox";
                 if (!group && !combo) boxes.emplace_back(r, name + " '" + widenBack(txt) + "'");
                 const int len = static_cast<int>(wcslen(txt));
-                if (len == 0 || (k != L"Static" && k != L"Button")) continue;
+                const bool toggle = k == kToggleClass;
+                if (len == 0 || (k != L"Static" && k != L"Button" && !toggle)) continue;
                 SIZE sz{};
                 GetTextExtentPoint32W(dc, txt, len, &sz);
-                const bool box = k == L"Button" && (style == BS_AUTOCHECKBOX || style == BS_CHECKBOX);
-                const int pad = k == L"Static" ? 0 : (box ? px(22) : (len <= 2 ? px(6) : px(16)));   // 1-2 glyph buttons: - + reset
+                const int pad = k == L"Static" ? 0 : (toggle ? px(46) : (len <= 2 ? px(6) : px(16)));   // switch + gap; 1-2 glyph buttons: - + reset
                 expect(sz.cx + pad <= r.right - r.left, name + " text '" + std::string(widenBack(txt)) + "' does not fit");
             }
             for (size_t a = 0; a < boxes.size(); ++a)
@@ -839,75 +862,254 @@ private:
         std::fflush(stdout);
     }
 
-    // ---- header: four meters, double-buffered ----
-    void paintHeader(HDC hdc) {
-        RECT client;
-        GetClientRect(hwnd_, &client);
-        RECT hr{0, 0, client.right, px(kHeaderH)};
-        HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, hr.right, hr.bottom);
-        HGDIOBJ oldBmp = SelectObject(mem, bmp);
-        FillRect(mem, &hr, GetSysColorBrush(COLOR_BTNFACE));
-        HGDIOBJ oldFont = SelectObject(mem, font_);
-        SetBkMode(mem, TRANSPARENT);
-
-        struct M { const wchar_t* name; float db; };
-        const M meters[3] = {{L"In", last_.meterIn}, {L"AUX 1", last_.meterAux1}, {L"AUX 2", last_.meterAux2}};
-        const int slotW = px((kClientW - 2 * kMargin) / 4);
-        for (int i = 0; i < 3; ++i) {
-            const int x = px(kMargin) + i * slotW;
-            drawMeter(mem, x, px(8), slotW - px(14), px(18), meters[i].name, meters[i].db);
-        }
-        // Compressor gain reduction as text (0 dB = no reduction).
-        const int x = px(kMargin) + 3 * slotW;
-        wchar_t buf[48];
-        std::swprintf(buf, 48, L"Comp GR  %.1f dB", static_cast<double>(std::min(0.0f, last_.meterCompGr)));
-        RECT tr{x, px(8), x + slotW, px(26)};
-        DrawTextW(mem, buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        // Which input the router listens to: our virtual device (green dot) or just whatever Windows is playing.
-        const bool drv = last_.driverInstalled;
-        HBRUSH dot = CreateSolidBrush(drv ? RGB(60, 180, 90) : RGB(220, 160, 30));
-        HGDIOBJ oldBrush = SelectObject(mem, dot);
-        HGDIOBJ oldPen = SelectObject(mem, GetStockObject(NULL_PEN));
-        Ellipse(mem, px(kMargin), px(33), px(kMargin) + px(10), px(43));
-        SelectObject(mem, oldPen);
-        SelectObject(mem, oldBrush);
-        DeleteObject(dot);
-        RECT dr{px(kMargin + 18), px(30), px(kClientW - kMargin), px(48)};
-        DrawTextW(mem, drv ? L"Driver: installed"
-                           : L"Driver: not installed - capturing the Windows default device",
-                  -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        // A hairline under the header separates it from the panels.
-        RECT line{0, hr.bottom - 1, hr.right, hr.bottom};
-        FillRect(mem, &line, GetSysColorBrush(COLOR_3DSHADOW));
-
-        BitBlt(hdc, 0, 0, hr.right, hr.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, oldFont);
-        SelectObject(mem, oldBmp);
+    // ---- --ui-shot: render the window to PNG files so its look can be checked without a person at the screen ----
+    bool savePng(const std::wstring& path) {
+        RECT r;
+        GetWindowRect(hwnd_, &r);
+        const int w = r.right - r.left, h = r.bottom - r.top;
+        HDC sdc = GetDC(nullptr);
+        HDC dc = CreateCompatibleDC(sdc);
+        HBITMAP bmp = CreateCompatibleBitmap(sdc, w, h);
+        HGDIOBJ old = SelectObject(dc, bmp);
+        PrintWindow(hwnd_, dc, 2 /* PW_RENDERFULLCONTENT */);
+        SelectObject(dc, old);
+        Gdiplus::Bitmap img(bmp, nullptr);
+        const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+        const bool ok = img.Save(path.c_str(), &png, nullptr) == Gdiplus::Ok;
         DeleteObject(bmp);
-        DeleteDC(mem);
+        DeleteDC(dc);
+        ReleaseDC(nullptr, sdc);
+        return ok;
+    }
+    void runShots() {
+        rc_.setToggle(Toggle::TestTone, true);   // a 50 Hz + 800 Hz tone, so the spectrum has something to show
+        pump(2000);
+        for (int t = 0; t < kTabCount; ++t) {
+            selectTab(t);
+            pump(400);
+            const std::wstring f = opt_.shotPath + L"_" + std::to_wstring(t) + L".png";
+            if (!savePng(f)) { std::printf("SHOT FAIL: %ls\n", f.c_str()); exitCode_ = 1; }
+        }
+        rc_.setToggle(Toggle::TestTone, false);
     }
 
-    void drawMeter(HDC dc, int x, int y, int w, int h, const wchar_t* name, float db) {
-        const int labelW = px(46), valueW = px(58);
-        RECT lr{x, y, x + labelW, y + h};
-        DrawTextW(dc, name, -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        RECT bar{x + labelW, y, x + w - valueW, y + h};
-        HBRUSH back = CreateSolidBrush(RGB(60, 60, 60));
-        FillRect(dc, &bar, back);
-        DeleteObject(back);
-        const float f = meterFraction(db);
-        RECT fill = bar;
-        fill.right = bar.left + static_cast<int>(static_cast<float>(bar.right - bar.left) * f);
-        const COLORREF c = db > -3.0f ? RGB(220, 60, 50) : (db > -12.0f ? RGB(230, 190, 40) : RGB(60, 180, 90));
-        HBRUSH fb = CreateSolidBrush(c);
-        FillRect(dc, &fill, fb);
-        DeleteObject(fb);
+    // ---- dashboard: logo, four meters, driver chip and the spectrum, drawn off-screen then blitted ----
+    using F = Gdiplus::REAL;
+    F P(int v) const { return static_cast<F>(px(v)); }
+
+    void drawMeter(Gdiplus::Graphics& g, F x, F y, const wchar_t* name, float db, bool isGr) {
+        using namespace Gdiplus;
+        drawText(g, name, RectF(x, y - P(8), P(40), P(22)), mkFont(px(11), true), kMuted);
+        const RectF bar(x + P(40), y - P(3), P(70), P(6));
+        SolidBrush back(col(kTrack));
+        fillRound(g, bar, P(3), back);
+        const float f = isGr ? std::clamp(-db / 18.0f, 0.0f, 1.0f) : meterFraction(db);
+        if (f > 0.0f) {
+            LinearGradientBrush br(bar, col(isGr ? kViolet : kGreen), col(isGr ? kPink : kRed), LinearGradientModeHorizontal);
+            if (!isGr) {
+                const Color cs[4] = {col(kGreen), col(kGreen), col(kAmber), col(kRed)};
+                const REAL ps[4] = {0.0f, 0.62f, 0.85f, 1.0f};
+                br.SetInterpolationColors(cs, ps, 4);
+            }
+            fillRound(g, RectF(bar.X, bar.Y, std::max(bar.Height, bar.Width * f), bar.Height), P(3), br);
+        }
         wchar_t buf[24];
-        if (std::isfinite(db) && db > -99.0f) std::swprintf(buf, 24, L"%.1f dB", static_cast<double>(db));
+        if (std::isfinite(db) && db > -99.0f) std::swprintf(buf, 24, L"%.1f dB", static_cast<double>(isGr ? std::min(0.0f, db) : db));
         else std::swprintf(buf, 24, L"-inf");
-        RECT vr{x + w - valueW + px(4), y, x + w, y + h};
-        DrawTextW(dc, buf, -1, &vr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        drawText(g, buf, RectF(x + P(114), y - P(8), P(52), P(22)), mkFont(px(11)), kText, StringAlignmentFar);
+    }
+
+    void paintDashboard(HDC hdc) {
+        using namespace Gdiplus;
+        RECT cl;
+        GetClientRect(hwnd_, &cl);
+        MemDc m(hdc, cl.right, px(kBodyTop - 4));
+        fillRect(m.dc, 0, 0, m.w, m.h, kBg);
+        Graphics g(m.dc);
+        setup(g);
+
+        // wordmark
+        const Font logo = mkFont(px(20), true);
+        StringFormat sf(StringFormatFlagsNoWrap);
+        sf.SetLineAlignment(StringAlignmentCenter);
+        const RectF lr(P(kMargin), 0, P(140), P(kHeaderH));
+        const REAL maxxW = textWidth(g, L"MAXX", logo);
+        LinearGradientBrush lg(RectF(lr.X, lr.Y, maxxW + 1, lr.Height), col(kCyan), col(kViolet), LinearGradientModeHorizontal);
+        g.DrawString(L"MAXX", -1, &logo, lr, &sf, &lg);
+        drawText(g, L"DSP", RectF(lr.X + maxxW, lr.Y, P(80), lr.Height), logo, kText);
+
+        // meters
+        const REAL my = P(kHeaderH) / 2.0f;
+        drawMeter(g, P(140), my, L"IN", last_.meterIn, false);
+        drawMeter(g, P(140 + 176), my, L"AUX 1", last_.meterAux1, false);
+        drawMeter(g, P(140 + 2 * 176), my, L"AUX 2", last_.meterAux2, false);
+        drawMeter(g, P(140 + 3 * 176), my, L"COMP", last_.meterCompGr, true);
+
+        // driver chip: the router listens to our virtual device (green) or just to whatever Windows is playing (amber)
+        const bool drv = last_.driverInstalled;
+        const std::wstring chip = drv ? L"Driver installed" : L"No driver · default device";
+        const Font cf = mkFont(px(12));
+        const REAL cw = textWidth(g, chip, cf) + P(48), ch = P(26);
+        const RectF cr(static_cast<REAL>(cl.right) - P(kMargin) - cw, (P(kHeaderH) - ch) / 2.0f, cw, ch);
+        SolidBrush cb(col(kCard));
+        fillRound(g, cr, ch / 2.0f, cb);
+        strokeRound(g, cr, ch / 2.0f, kLine);
+        SolidBrush glow(col(drv ? kGreen : kAmber, 60)), dot(col(drv ? kGreen : kAmber));
+        g.FillEllipse(&glow, cr.X + P(7), cr.Y + ch / 2 - P(7), P(14), P(14));
+        g.FillEllipse(&dot, cr.X + P(10), cr.Y + ch / 2 - P(4), P(8), P(8));
+        drawText(g, chip, RectF(cr.X + P(26), cr.Y, cw - P(30), ch), cf, kText);
+
+        paintSpectrum(g, cl.right);
+        m.blit();
+    }
+
+    void paintSpectrum(Gdiplus::Graphics& g, int clientW) {
+        using namespace Gdiplus;
+        const RectF card(P(kMargin), P(kVizY), static_cast<REAL>(clientW) - 2 * P(kMargin), P(kVizH));
+        SolidBrush cb(col(kCard));
+        fillRound(g, card, P(10), cb);
+        strokeRound(g, card, P(10), kLine);
+        const REAL x0 = card.X + P(12), cw = card.Width - P(24);
+        const REAL y0 = card.Y + P(26), y1 = card.Y + card.Height - P(20), chartH = y1 - y0;
+        // faint grid
+        Pen grid(col(RGB(255, 255, 255), 14), 1.0f);
+        for (int i = 0; i <= 4; ++i) g.DrawLine(&grid, x0, y0 + chartH * static_cast<REAL>(i) / 4.0f, x0 + cw, y0 + chartH * static_cast<REAL>(i) / 4.0f);
+
+        const REAL xc = x0 + cw * bandPosition(snapshotValue(last_, Ctl::Crossover));
+        const REAL bw = cw / static_cast<REAL>(kSpectrumBands);
+        const auto& lv = analyzer_.levels();
+        const auto& pk = analyzer_.peaks();
+        float loud = 0.0f;
+        for (size_t i = 0; i < kSpectrumBands; ++i) {
+            loud = std::max(loud, lv[i]);
+            const REAL bx = x0 + static_cast<REAL>(i) * bw;
+            const bool woofer = bx + bw / 2 < xc;
+            const REAL h = std::max(lv[i] > 0.0f ? P(2) : 0.0f, lv[i] * chartH);
+            if (h > 0.0f) {
+                const RectF bar(bx + P(1), y1 - h, bw - P(2), h);
+                LinearGradientBrush br(RectF(bar.X, y1 - chartH, bar.Width, chartH + 1), woofer ? col(kPink) : col(kViolet),
+                                       woofer ? col(RGB(124, 58, 237)) : col(RGB(8, 145, 178)), LinearGradientModeVertical);
+                fillRound(g, bar, P(2), br);
+            }
+            if (pk[i] > 0.03f) {
+                SolidBrush cap(col(kText, 215));
+                g.FillRectangle(&cap, bx + P(1), y1 - pk[i] * chartH - P(3), bw - P(2), P(2));
+            }
+        }
+        if (loud < 0.01f) drawText(g, L"Waiting for audio…", RectF(x0, y0, cw, chartH), mkFont(px(12)), kMuted, StringAlignmentCenter);
+
+        // crossover marker
+        Pen dash(col(RGB(255, 255, 255), 120), 1.0f);
+        dash.SetDashStyle(DashStyleDash);
+        g.DrawLine(&dash, xc, y0 - P(4), xc, y1);
+        wchar_t tag[24];
+        std::swprintf(tag, 24, L"%.0f Hz", static_cast<double>(snapshotValue(last_, Ctl::Crossover)));
+        const Font tf = mkFont(px(11), true);
+        const REAL tw = textWidth(g, tag, tf) + P(14);
+        const RectF tr(xc - tw / 2, card.Y + P(5), tw, P(17));
+        SolidBrush tb(col(kRaised));
+        fillRound(g, tr, P(8), tb);
+        drawText(g, tag, tr, tf, kText, StringAlignmentCenter);
+        // zone names, and frequency marks along the bottom
+        const Font zf = mkFont(px(10), true);
+        if (xc - x0 > P(210)) drawText(g, L"WOOFER · AUX 2", RectF(x0, card.Y + P(5), P(160), P(17)), zf, kPink);
+        drawText(g, L"SATELLITES · AUX 1", RectF(x0 + cw - P(170), card.Y + P(5), P(170), P(17)), zf, kCyan, StringAlignmentFar);
+        const struct { float hz; const wchar_t* t; } marks[] = {{50, L"50"}, {100, L"100"}, {200, L"200"}, {500, L"500"}, {1000, L"1k"},
+                                                                {2000, L"2k"}, {5000, L"5k"}, {10000, L"10k"}};
+        for (const auto& mk : marks)
+            drawText(g, mk.t, RectF(x0 + cw * bandPosition(mk.hz) - P(20), y1 + P(2), P(40), P(16)), mkFont(px(10)), kMuted, StringAlignmentCenter);
+    }
+
+    // ---- panels behind the controls ----
+    void drawCard(Gdiplus::Graphics& g, const Card& c) {
+        using namespace Gdiplus;
+        const RectF r(static_cast<REAL>(c.r.left) + 0.5f, static_cast<REAL>(c.r.top) + 0.5f, static_cast<REAL>(c.r.right - c.r.left) - 1.0f,
+                      static_cast<REAL>(c.r.bottom - c.r.top) - 1.0f);
+        SolidBrush fill(col(kCard));
+        fillRound(g, r, P(10), fill);
+        strokeRound(g, r, P(10), kLine);
+        const RectF mk(r.X + P(12), r.Y + P(11), P(8), P(8));
+        LinearGradientBrush mb(mk, c.violet ? col(kPink) : col(kCyan), col(kViolet), LinearGradientModeForwardDiagonal);
+        fillRound(g, mk, P(2), mb);
+        std::wstring t = c.title;
+        std::transform(t.begin(), t.end(), t.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towupper(ch)); });
+        drawText(g, t, RectF(r.X + P(26), r.Y + P(4), r.Width - P(30), P(22)), mkFont(px(11), true), kMuted);
+    }
+    // Paints `area` (parent client coordinates) of a window: flat background plus the panels that belong to it.
+    void eraseWithCards(HDC dc, HWND parent, RECT area) {
+        if (area.right <= area.left || area.bottom <= area.top) return;
+        MemDc m(dc, area.right - area.left, area.bottom - area.top);
+        fillRect(m.dc, 0, 0, m.w, m.h, kBg);
+        Gdiplus::Graphics g(m.dc);
+        setup(g);
+        g.TranslateTransform(-static_cast<F>(area.left), -static_cast<F>(area.top));
+        for (const auto& c : cards_) if (c.parent == parent) drawCard(g, c);
+        m.blit(area.left, area.top);
+    }
+
+    // ---- owner-drawn buttons: pills (and small rounded squares for - + reset) ----
+    bool isActiveButton(int id) const {
+        if (id == kSolo1) return last_.aux2Muted && !last_.aux1Muted;
+        if (id == kSolo2) return last_.aux1Muted && !last_.aux2Muted;
+        return false;
+    }
+    void drawButton(const DRAWITEMSTRUCT* di) {
+        using namespace Gdiplus;
+        const int w = di->rcItem.right - di->rcItem.left, h = di->rcItem.bottom - di->rcItem.top;
+        MemDc m(di->hDC, w, h);
+        fillRect(m.dc, 0, 0, w, h, kCard);
+        Graphics g(m.dc);
+        setup(g);
+        const int id = static_cast<int>(di->CtlID);
+        const bool step = id >= kNudgeDownBase && id < kResetCtlBase + static_cast<int>(Ctl::Count);
+        const bool pressed = (di->itemState & ODS_SELECTED) != 0, off = (di->itemState & ODS_DISABLED) != 0;
+        const bool hot = hover_ == di->hwndItem, active = isActiveButton(id);
+        const RectF r(0.5f, 0.5f, static_cast<REAL>(w) - 1.0f, static_cast<REAL>(h) - 1.0f);
+        const REAL rad = step ? P(6) : r.Height / 2.0f;
+        if (active) {
+            LinearGradientBrush br(r, col(kCyan), col(kViolet), LinearGradientModeHorizontal);
+            fillRound(g, r, rad, br);
+        } else {
+            SolidBrush br(col(pressed ? kLine : (hot && !off ? kTrack : kRaised)));
+            fillRound(g, r, rad, br);
+            strokeRound(g, r, rad, hot && !off ? kMuted : kLine);
+        }
+        if ((di->itemState & ODS_FOCUS) && !(di->itemState & ODS_NOFOCUSRECT))
+            strokeRound(g, RectF(r.X + 1.5f, r.Y + 1.5f, r.Width - 3, r.Height - 3), rad, kCyan, 1.5f, 220);
+        wchar_t txt[80] = {};
+        GetWindowTextW(di->hwndItem, txt, 80);
+        const Font sym(L"Segoe UI Symbol", static_cast<REAL>(px(13)), FontStyleRegular, UnitPixel), plain = mkFont(px(13), active);
+        const Font& f = step ? sym : plain;
+        drawText(g, txt, RectF(0, 0, static_cast<REAL>(w), static_cast<REAL>(h)), f, active ? kBg : (off ? kTrack : kText), StringAlignmentCenter);
+        m.blit(di->rcItem.left, di->rcItem.top);
+    }
+    // The mouse is polled (cheap at 30 Hz) instead of subclassing every button for WM_MOUSEMOVE.
+    void trackHover() {
+        POINT pt;
+        GetCursorPos(&pt);
+        HWND under = WindowFromPoint(pt), now = nullptr;
+        wchar_t cls[16] = {};
+        if (under && GetAncestor(under, GA_ROOT) == hwnd_ && GetClassNameW(under, cls, 16) && std::wstring(cls) == L"Button" &&
+            (GetWindowLongPtrW(under, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW)
+            now = under;
+        if (now == hover_) return;
+        const HWND old = hover_;
+        hover_ = now;
+        if (old) InvalidateRect(old, nullptr, FALSE);
+        if (now) InvalidateRect(now, nullptr, FALSE);
+    }
+
+    // Slider colours: the woofer's controls are violet-pink, the rest cyan-violet; symmetric ranges fill from the middle.
+    LRESULT drawSlider(NMCUSTOMDRAW* cd) {
+        const int id = GetDlgCtrlID(cd->hdr.hwndFrom) - kSliderBase;
+        if (id < 0 || id >= static_cast<int>(Ctl::Count)) return CDRF_DODEFAULT;
+        if (cd->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+        const Ctl c = static_cast<Ctl>(id);
+        const bool wf = c == Ctl::Crossover || c == Ctl::WooferKneeQ || c == Ctl::WooferEqGain || c == Ctl::WooferEqFreq || c == Ctl::WooferEqQ ||
+                        c == Ctl::WooferGain || c == Ctl::BassBoost || c == Ctl::AntiRumbleFreq || c == Ctl::DynBassFreq || c == Ctl::DynBassIntensity;
+        const Spec& s = spec(c);
+        paintSlider(cd->hdr.hwndFrom, cd->hdc, wf ? kViolet : kCyan, wf ? kPink : kViolet, s.min == -s.max);
+        return CDRF_SKIPDEFAULT;
     }
 
     // ---- window procedures ----
@@ -923,18 +1125,47 @@ private:
         return self ? self->onMessage(h, m, w, l) : DefWindowProcW(h, m, w, l);
     }
 
+    // Colours for the standard controls (labels, value text, the dropdown list), shared by the main window and the pages.
+    static bool ctlColor(UINT m, WPARAM w, LPARAM l, LRESULT& out) {
+        const HDC dc = reinterpret_cast<HDC>(w);
+        if (m == WM_CTLCOLORSTATIC) {
+            // Left-aligned labels are muted, values and centred captions are bright.
+            const bool label = (GetWindowLongPtrW(reinterpret_cast<HWND>(l), GWL_STYLE) & SS_TYPEMASK) == SS_LEFT;
+            SetTextColor(dc, label ? kMuted : kText);
+            SetBkColor(dc, kCard);
+            out = reinterpret_cast<LRESULT>(cardBrush_);
+            return true;
+        }
+        if (m == WM_CTLCOLORLISTBOX || m == WM_CTLCOLOREDIT) {
+            static HBRUSH raised = CreateSolidBrush(kRaised);
+            SetTextColor(dc, kText);
+            SetBkColor(dc, kRaised);
+            out = reinterpret_cast<LRESULT>(raised);
+            return true;
+        }
+        return false;
+    }
+
     // Pages only host controls: their notifications are handled by the main window.
     static LRESULT CALLBACK pageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        Win* self = nullptr;
+        if (m == WM_NCCREATE) {
+            self = static_cast<Win*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        } else {
+            self = reinterpret_cast<Win*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+        }
+        LRESULT out = 0;
         switch (m) {
             case WM_COMMAND: case WM_HSCROLL: case WM_VSCROLL: case WM_NOTIFY: case WM_DRAWITEM:
                 return SendMessageW(GetParent(h), m, w, l);
-            case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
-                SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
-                return reinterpret_cast<LRESULT>(pageBrush_ ? pageBrush_ : GetSysColorBrush(COLOR_WINDOW));
-            case WM_ERASEBKGND: {
+            case WM_CTLCOLORSTATIC: case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT:
+                if (ctlColor(m, w, l, out)) return out;
+                return DefWindowProcW(h, m, w, l);
+            case WM_ERASEBKGND: case WM_PRINTCLIENT: {
                 RECT r;
                 GetClientRect(h, &r);
-                FillRect(reinterpret_cast<HDC>(w), &r, pageBrush_ ? pageBrush_ : GetSysColorBrush(COLOR_WINDOW));
+                if (self) self->eraseWithCards(reinterpret_cast<HDC>(w), h, r);
                 return 1;
             }
             default: return DefWindowProcW(h, m, w, l);
@@ -947,27 +1178,41 @@ private:
                 runSmoke();
                 if (IsWindow(h)) PostMessageW(h, WM_CLOSE, 0, 0);
                 return 0;
+            case kShotMsg:
+                runShots();
+                if (IsWindow(h)) PostMessageW(h, WM_CLOSE, 0, 0);
+                return 0;
             case WM_TIMER:
                 if (w == kTimerId) {
                     if (tick_ && !tick_()) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
                     refresh();
+                    updateSpectrum();
+                    trackHover();
                 }
                 return 0;
-            case WM_ERASEBKGND: {
-                // The strip panel sits straight on the main window, so clear everything below the header.
+            case WM_ERASEBKGND: case WM_PRINTCLIENT: {
+                // Everything below the dashboard: flat background plus the strip panel's cards (the dashboard paints itself).
                 RECT r;
                 GetClientRect(h, &r);
-                r.top = px(kHeaderH);
-                FillRect(reinterpret_cast<HDC>(w), &r, GetSysColorBrush(COLOR_BTNFACE));
+                r.top = px(kBodyTop - 4);
+                eraseWithCards(reinterpret_cast<HDC>(w), h, r);
+                if (m == WM_PRINTCLIENT) paintDashboard(reinterpret_cast<HDC>(w));
                 return 1;
             }
             case WM_PAINT: {
                 PAINTSTRUCT ps;
                 HDC dc = BeginPaint(h, &ps);
-                paintHeader(dc);
+                paintDashboard(dc);
                 EndPaint(h, &ps);
                 return 0;
             }
+            case WM_CTLCOLORSTATIC: case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: {
+                LRESULT out = 0;
+                return ctlColor(m, w, l, out) ? out : DefWindowProcW(h, m, w, l);
+            }
+            case WM_DRAWITEM:
+                if (w != 0) { drawButton(reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE; }
+                return DefWindowProcW(h, m, w, l);
             case WM_HSCROLL: case WM_VSCROLL:
                 onSlider(reinterpret_cast<HWND>(l), w);
                 return 0;
@@ -976,6 +1221,7 @@ private:
                 return 0;
             case WM_NOTIFY: {
                 auto* nh = reinterpret_cast<NMHDR*>(l);
+                if (nh->code == NM_CUSTOMDRAW) return drawSlider(reinterpret_cast<NMCUSTOMDRAW*>(l));
                 if (nh->hwndFrom == tab_ && nh->code == TCN_SELCHANGE) selectTab(TabCtrl_GetCurSel(tab_));
                 return 0;
             }

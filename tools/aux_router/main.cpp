@@ -13,6 +13,7 @@
 #include "../../src/dsp/PeakRmsDetector.hpp"
 #include "../../src/routing/ModuleChain.hpp"
 #include "IngestDevice.hpp"
+#include "Spectrum.hpp"
 #include "DefaultDeviceGuard.hpp"
 #include "RouterSettings.hpp"
 #include "EngineControl.hpp"
@@ -160,6 +161,7 @@ int main(int argc, char* argv[]) {
     float initialWooferGain = 6.0f;  // +6 dB default baseline for rich, full bass
     bool freqFlag = false, gainFlag = false, modeFlag = false; // explicit CLI flags beat saved settings
     bool noGui = false, showConsole = false, uiSmoke = false;
+    std::string uiShot;
     std::filesystem::path settingsOverride;
 
     for (int i = 1; i < argc; ++i) {
@@ -204,6 +206,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--ui-smoke") {
             uiSmoke = true;
             autostart = true;
+        } else if (arg == "--ui-shot" && i + 1 < argc) {
+            uiShot = argv[++i];   // developer check: save a PNG of every tab (<path>_0.png ..), then exit
+            uiSmoke = true;       // same bypasses as the smoke run (no feedback refusal, no device switching)
+            autostart = true;
         } else if (arg == "--settings" && i + 1 < argc) {
             settingsOverride = argv[++i];
         } else if (arg == "--no-switch-default") {
@@ -221,7 +227,10 @@ int main(int argc, char* argv[]) {
 
     // Saved settings (%APPDATA%\MaxxDSP\aux_router.json). Read here so the remembered output devices can be
     // chosen below; the rest is applied once the DSP objects exist. Explicit --aux1/--aux2 beat saved devices.
-    const auto settingsPath = settingsOverride.empty() ? tools::RouterSettings::defaultPath() : settingsOverride;
+    // The developer checks (--ui-smoke / --ui-shot) change every control: keep that out of the user's real settings.
+    const auto settingsPath = !settingsOverride.empty() ? settingsOverride
+                              : uiSmoke ? std::filesystem::temp_directory_path() / "maxxdsp_ui_check_settings.json"
+                                        : tools::RouterSettings::defaultPath();
     tools::RouterSettings saved;
     const bool haveSaved = tools::RouterSettings::load(settingsPath, saved);
     auto pickSavedDevice = [&](const std::string& savedId) -> int {
@@ -535,6 +544,7 @@ int main(int argc, char* argv[]) {
     dsp::PeakRmsDetector meterIn;
     dsp::PeakRmsDetector meterAux1;
     dsp::PeakRmsDetector meterAux2;
+    tools::SampleTap inputTap;   // feeds the window's spectrum display
     meterIn.configure(sampleRate);
     meterAux1.configure(sampleRate);
     meterAux2.configure(sampleRate);
@@ -588,6 +598,7 @@ int main(int argc, char* argv[]) {
             std::pow(10.0f, aux2GainDb.load(std::memory_order_relaxed) / 20.0f) * masterGain;
 
         meterIn.processBlock(inInterleaved, frames * 2);
+        inputTap.push(inInterleaved, frames);
         totalInputFrames.fetch_add(frames, std::memory_order_relaxed);
 
         auto orderEnum = order4 ? dsp::CrossoverOrder::FourthOrder : dsp::CrossoverOrder::SecondOrder;
@@ -808,7 +819,8 @@ int main(int argc, char* argv[]) {
         updateAux1ToneFilters,
         [&]() { return std::array<float, 3>{meterIn.peakDb(), meterAux1.peakDb(), meterAux2.peakDb()}; },
         [&]() { return chosenAux1; }, [&]() { return chosenAux2; }, deviceList,
-        [driverFound]() { return driverFound; }});
+        [driverFound]() { return driverFound; },
+        [&](float* dst, size_t n) { inputTap.readLatest(dst, n); }, sampleRate});
 
     std::cout << "\x1b[2J\x1b[H";
     std::string statusMsg = initialSynth ? "Source: Dual-Tone Synth (50 Hz Sub + 800 Hz Highs)" : "System active. Play YouTube/Spotify or press [T] to toggle the dual-tone test synth.";
@@ -951,7 +963,8 @@ int main(int argc, char* argv[]) {
         DWORD sharedWith[2];
         if (!showConsole && GetConsoleProcessList(sharedWith, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE);
         tools::WindowOptions wo;
-        wo.smoke = uiSmoke;
+        wo.smoke = uiSmoke && uiShot.empty();
+        wo.shotPath = std::wstring(uiShot.begin(), uiShot.end());   // ASCII paths only; it is a developer flag
         // Logoff / shutdown never reaches the console handler once user32 is loaded: save and restore here.
         wo.onEndSession = [&]() {
             (void)captureSettings().save(settingsPath);

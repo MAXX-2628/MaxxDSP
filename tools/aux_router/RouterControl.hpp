@@ -27,6 +27,7 @@ struct Snapshot {
     float meterIn = -100.0f, meterAux1 = -100.0f, meterAux2 = -100.0f, meterCompGr = 0.0f;
     int aux1Idx = 1, aux2Idx = 1;
     bool driverInstalled = false; // the MaxxDSP virtual audio device is the router's input
+    float sampleRate = 48000.0f;  // of the input the spectrum reads
 };
 
 inline float snapshotValue(const Snapshot& s, Ctl c) { return s.values[static_cast<size_t>(c)]; }
@@ -62,6 +63,7 @@ struct RouterControl {
     virtual void unmuteAll() = 0;
     virtual void reset() = 0;
     virtual std::vector<DeviceInfo> devices() = 0;
+    virtual void recentInput(float* dst, size_t n) = 0;  // newest n mono input samples, oldest first (silence if none)
     virtual void setDevices(std::vector<DeviceInfo> d) = 0; // hot-plug: the router found a new list; the window follows
     virtual void selectDevices(int aux1, int aux2) = 0; // 1-based; invalid indices are ignored
 };

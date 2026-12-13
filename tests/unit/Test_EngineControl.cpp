@@ -309,3 +309,11 @@ TEST(EngineControl, SetDevicesReplacesTheList) {
     r.ctl.selectDevices(1, 2); // a device that just appeared is selectable
     EXPECT_TRUE(r.reconfig.load());
 }
+
+TEST(EngineControl, RecentInputIsSilenceWithoutATapAndTheRateIsReported) {
+    Rig r;
+    float buf[4] = {1, 1, 1, 1};
+    r.ctl.recentInput(buf, 4);
+    for (float v : buf) EXPECT_NEAR(v, 0.0f, 1e-9f);
+    EXPECT_NEAR(r.ctl.status().sampleRate, 48000.0f, 1e-3f);
+}
