@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MaxxDSP VERSION 0.1.0 LANGUAGES CXX)
+project(MaxxDSP VERSION 0.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -158,6 +158,7 @@ add_executable(maxxdsp_aux_router
     tools/aux_router/EngineControl.cpp
     tools/aux_router/ControlWindow.cpp
     tools/aux_router/aux_router.manifest
+    tools/aux_router/aux_router.rc
 )
 target_link_libraries(maxxdsp_aux_router PRIVATE
     maxxdsp_routing

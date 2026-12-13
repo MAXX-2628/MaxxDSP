@@ -33,6 +33,7 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; The router keeps its settings in %APPDATA%, so a per-user install needs no admin rights.
+SetupIconFile=..\assets\logo\maxxdsp.ico
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
