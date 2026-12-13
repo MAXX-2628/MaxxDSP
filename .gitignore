@@ -54,3 +54,6 @@ installer/Output/
 
 # Driver submission cabs are rebuilt from the driver build
 dist/driver-submission/
+
+# Driver signing keys are secrets
+*.pfx

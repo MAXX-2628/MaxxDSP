@@ -41,7 +41,7 @@ CloseApplications=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 #ifdef DriverDir
-Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights)"; GroupDescription: "Virtual audio device:"; Check: IsAdminInstallMode
+Name: "installdriver"; Description: "Install the MaxxDSP virtual audio device (asks for administrator rights; trusts MaxxDSP's signing certificate and turns on Windows test mode, which needs a restart and Secure Boot off)"; GroupDescription: "Virtual audio device:"; Check: IsAdminInstallMode
 #endif
 
 [Files]
@@ -98,7 +98,10 @@ begin
         Reason + #13#10 + #13#10 +
         'MaxxDSP still works: it will capture the Windows default device instead.',
         mbInformation, MB_OK, IDOK);
-    end;
+    end
+    else if Rc = 3010 then
+      SuppressibleMsgBox('The virtual audio device is installed. Restart Windows to finish: Windows test mode was turned on ' +
+        'so it can load the driver (a "Test Mode" mark appears on the desktop).', mbInformation, MB_OK, IDOK);
   end;
 end;
 #endif

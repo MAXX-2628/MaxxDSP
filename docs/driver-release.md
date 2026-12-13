@@ -31,3 +31,22 @@ account, a certificate or money is the owner's; the repository side is done.
   through the installer. Windows Update needs a full HLK/WHCP submission, a bigger project.
 - Every driver change needs a new submission. Keep the driver small and stable.
 - This build has been tested on Windows 10 22H2 only. Windows 11 is untested.
+
+## Shipping without Microsoft's signature (MaxxDSP's own certificate)
+
+Until the steps above are done, the driver can ship signed by our own self-signed certificate. This is a stopgap, not
+a replacement: Windows loads such a driver only in *test-signing mode*.
+
+1. Once, on the build PC: `tools\scripts\new_signing_cert.ps1` creates the key (`%USERPROFILE%\.maxxdsp\maxxdsp_signing.pfx`,
+   password-protected, never committed) and the public `maxxdsp_signing.cer`. Back the .pfx up: whoever holds it can sign
+   drivers that every PC trusting the certificate accepts.
+2. After each driver build: `tools\scripts\sign_driver.ps1` signs `maxxdsp_vad.sys` and `.cat` and copies the `.cer`
+   into the package folder. Pass that folder to the installer as `DriverDir`.
+3. The installer's driver task then (admin, opt-in): refuses when Secure Boot is on (Windows will not allow test mode),
+   trusts the certificate in the machine's Root and Trusted Publishers stores, turns on test-signing, installs the
+   device and asks for a restart. Uninstall removes the certificate and turns test-signing off again (only if the
+   installer turned it on).
+
+Costs to tell users: a "Test Mode" mark on the desktop, a restart, Secure Boot must be off, and some anti-cheat and
+banking software refuses to run in test mode. Tested end to end on Windows 10 22H2 (Secure Boot off): install with
+test-signing off exits 3010, the device works after the restart, uninstall restores everything. Windows 11 untested.

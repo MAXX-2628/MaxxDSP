@@ -39,6 +39,18 @@ foreach ($oem in ($oemNames | Select-Object -Unique)) {
     if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { $failed = $true }
 }
 
+# 3. Undo what the install changed: our certificate, and test-signing if (and only if) the installer turned it on.
+$cerFile = Join-Path $PSScriptRoot 'maxxdsp_signing.cer'
+if (Test-Path -LiteralPath $cerFile) {
+    $thumb = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $cerFile).Thumbprint
+    foreach ($store in 'Root', 'TrustedPublisher') { Remove-Item -LiteralPath "Cert:\LocalMachine\$store\$thumb" -ErrorAction SilentlyContinue }
+}
+$marker = "$env:ProgramData\MaxxDSP\testsigning_set_by_installer.txt"
+if (Test-Path -LiteralPath $marker) {
+    & bcdedit.exe /set testsigning off 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue; Write-Host "[INFO] Test-signing turned off again; it takes effect after a restart." }
+}
+
 if ($failed) { Write-Host "Driver removal failed"; exit 1 }
 if (-not $oemNames) { Write-Host "[INFO] No MaxxDSP driver package is installed." } else { Write-Host "[OK] MaxxDSP driver removed." }
 exit 0

@@ -31,4 +31,4 @@ It prints `VM TEST OK: <n> checks`. The router crash / `--restore-default` check
 - Never load an unsigned or test-signed driver on a machine you use daily. Use a spare PC or VM, take a restore
   point first, and never turn off Secure Boot or turn on test-signing elsewhere.
 - Run Driver Verifier against `maxxdsp_vad.sys` before trusting a build.
-- Shipping to other people needs a Microsoft-signed package (EV certificate + Partner Center), see the plan, Task 8.
+- Shipping to everyone needs a Microsoft-signed package (EV certificate + Partner Center), see the plan, Task 8. Until then the installer can ship our own certificate with test-signing, see `docs/driver-release.md`.
