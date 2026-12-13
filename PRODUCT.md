@@ -22,6 +22,7 @@ People running a PC with separate outputs for speakers and a subwoofer (two soun
 - Crossover from 30 to 400 Hz with 12, 24 or 48 dB/oct slopes and an adjustable knee
 - Pick the AUX 1 and AUX 2 output devices in the window
 - Solo / mute each output, invert woofer phase, built-in 50 Hz + 800 Hz test tone
+- Output timing: a 0 to 100 ms delay on each output so voices do not smear when the speakers and the sub are different devices. Test click lets you match them by ear; Measure plays sweeps and records them with the microphone to set the delay for you (run it again after changing outputs; two outputs can start up to one device period apart, about 10 ms)
 
 **Bass tools**
 - Woofer curves: Harman Cinema, Punch Slam, Deep Sub 808, Studio Flat, or Custom (gain, frequency, Q)
